@@ -1,5 +1,31 @@
 # sprocket
 
+## 0.7.0
+
+### Minor Changes
+
+- [#42](https://github.com/lmenard-chaps/Sprocket/pull/42) [`f6043f8`](https://github.com/lmenard-chaps/Sprocket/commit/f6043f8ce08d131595012c2ab9b4f82c3420b31b) Thanks [@lmenard-chaps](https://github.com/lmenard-chaps)! - Sprocket ships no agent type, workflow, skill or command of its own: a new install starts empty. The examples are a download of every release, **Sprocket-examples.zip**: 12 agent types, 12 workflows, a skill and a command, with a README that says how to import them. What an earlier version wrote into your folders stays yours.
+
+- [#38](https://github.com/lmenard-chaps/Sprocket/pull/38) [`9095f62`](https://github.com/lmenard-chaps/Sprocket/commit/9095f620d9b89724d73fc6d169b515559b35235c) Thanks [@lmenard-chaps](https://github.com/lmenard-chaps)! - Agent types can be imported: Agents › Import… takes files, Import folder… a whole folder such as `.claude/agents`. A Claude Code agent (`.md`) becomes an agent type that follows its file: its description, tools, instructions and model (when the file names one) are read again each time Sprocket loads its agent types, so a change to the file reaches Sprocket. When to ask, MCP servers and limits are set in Sprocket. An agent file can also say them itself, under a `sprocket:` key (`ask`, `mcp`, `allowBash`, `board`, `colleagues`) that Claude Code ignores. Unlink makes it an ordinary agent type. A Sprocket agent type (`.yaml`) is copied.
+  
+  Workflows can be imported the same way (Workflows › Import… or Folder…): a workflow follows its `.yaml` file and takes its changes as its next version. Where its nodes are placed and which triggers are on stay Sprocket's (its triggers start off); the rest is changed in the file, or after Unlink.
+  
+  Sprocket no longer writes example agent types and workflows into empty folders: they start empty.
+
+- [#38](https://github.com/lmenard-chaps/Sprocket/pull/38) [`9095f62`](https://github.com/lmenard-chaps/Sprocket/commit/9095f620d9b89724d73fc6d169b515559b35235c) Thanks [@lmenard-chaps](https://github.com/lmenard-chaps)! - Agent steps can be given skills. Import Claude Code skill folders in Agents › Skills (one skill's folder, or a folder of them such as `.claude/skills`), then pick them in an agent step's inspector. When the step starts, its agent gets those skills, read from their folders as they are then, and its prompt names them. A skill that isn't in Sprocket any more, or whose folder is gone, fails the step and says which.
+  
+  A step that lists skills or commands gets only those: the ones in `~/.claude` are left out of its session. An agent step can also name its own model (`model: haiku`), over its agent type's.
+  
+  An agent's question to you (`AskUserQuestion`) now shows as a card with its options: the run waits for your answer, which goes back to the agent.
+  
+  Agents, Skills and Commands each have their tab on the Agents screen. A skill or a command opens beside its list to edit its text: Save writes its own file, the one Claude Code reads, and leaves a file changed elsewhere alone. The Import menu opens above its button when the window ends under it.
+  
+  Commands too: import Claude Code command files (`.md`, or a folder such as `.claude/commands`) in Agents › Commands, and give them to an agent step, whose agent runs them with their arguments.
+
+### Patch Changes
+
+- [#42](https://github.com/lmenard-chaps/Sprocket/pull/42) [`b4c887b`](https://github.com/lmenard-chaps/Sprocket/commit/b4c887b449dd5714e175a2b6217f0d5fa653c6ef) Thanks [@lmenard-chaps](https://github.com/lmenard-chaps)! - Dropping edits that aren't saved asks first: Discard in a workflow or an agent type, Drop changes in a skill or a command, going to another screen, opening another agent type, skill or command, closing the editor, or changing tab in Agents. It asked only when you opened another workflow.
+
 ## 0.6.0
 
 ### Minor Changes
