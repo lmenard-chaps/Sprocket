@@ -195,7 +195,7 @@ fn a_step_gets_its_skills_and_fails_without_them() {
     let folder = root.join("my-skills").join("plain-style");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("SKILL.md"), "---\nname: plain-style\ndescription: Plain\n---\nWrite plainly.\n").unwrap();
-    crate::skill::import(crate::skill::Kind::Skill, &root.join("skills"), &[folder.clone()]).unwrap();
+    crate::skill::import(crate::skill::Kind::Skill, &root.join("skills"), std::slice::from_ref(&folder)).unwrap();
     // The skill alone isn't enough: its command is missing too
     let run = w.start();
     assert!(w.run(&run.id).jobs[0].error.as_deref().unwrap().contains("The command `scloud-commit` isn't in Sprocket"));

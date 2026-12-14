@@ -299,7 +299,7 @@ mod tests {
         std::fs::write(from.join("scloud-review.md"), "# Code Review Command\n").unwrap();
         std::fs::write(from.join("notes.txt"), "not one").unwrap();
 
-        let done = import(Kind::Command, &dir, &[from.clone()]).unwrap();
+        let done = import(Kind::Command, &dir, std::slice::from_ref(&from)).unwrap();
         assert_eq!(done.added, ["scloud-commit", "scloud-review"]);
         assert!(done.problems.is_empty(), "{:?}", done.problems);
         assert!(import(Kind::Command, &dir, &[from.join("notes.txt")]).unwrap().problems[0].message.contains("Not a command"));

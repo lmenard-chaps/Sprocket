@@ -436,7 +436,7 @@ pub fn import_agents(dirs: &Dirs, paths: &[PathBuf]) -> Result<ImportedAgents> {
                 _ => Err("Not an agent file: a Claude Code agent (.md) or a Sprocket agent type (.yaml)".into()),
             }
         });
-        let added = converted.map_err(|e| invalid(e)).and_then(|(id, a)| {
+        let added = converted.map_err(invalid).and_then(|(id, a)| {
             // Imported from this file already, and following it: nothing to do
             if a.source.is_some() && shared(dirs)?.get(&id).is_some_and(|now| now.source == a.source) {
                 return Ok(None);
@@ -629,7 +629,7 @@ mod tests {
         let list = workflow::load_all(&dirs.workflows).unwrap();
         assert!(list.workflows.iter().any(|w| w.id == "nightly" && w.name == "Nightly build"));
         assert!(list.problems.iter().any(|p| p.file.ends_with("nightly.yaml") && p.message.contains("isn't a workflow")));
-        assert_eq!(import_workflows(&dirs, &[src.clone()]).unwrap().problems.len(), 0);
+        assert_eq!(import_workflows(&dirs, std::slice::from_ref(&src)).unwrap().problems.len(), 0);
 
         unlink_workflow(&dirs, "nightly").unwrap();
         assert!(get("nightly").source.is_none());

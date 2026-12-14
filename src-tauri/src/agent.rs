@@ -262,13 +262,10 @@ pub fn load_all(dir: &Path) -> std::io::Result<AgentList> {
         };
         match parsed {
             Ok(agent) => {
-                let agent = match follow_source(&path, agent) {
-                    Ok(agent) => agent,
-                    Err((agent, message)) => {
-                        list.problems.push(Problem { file: file.clone(), message });
-                        agent
-                    }
-                };
+                let (agent, problem) = follow_source(&path, agent);
+                if let Some(message) = problem {
+                    list.problems.push(Problem { file: file.clone(), message });
+                }
                 list.agents.push(SharedAgent { agent, file })
             }
             Err(message) => list.problems.push(Problem { file, message }),
@@ -280,21 +277,21 @@ pub fn load_all(dir: &Path) -> std::io::Result<AgentList> {
 /// An agent type imported from a Claude Code agent file, brought up to date with it: when the file says something
 /// else than the agent type's file, that one is written again. A source that can't be read leaves the agent type as
 /// it was last read, with why.
-fn follow_source(path: &Path, agent: AgentType) -> Result<AgentType, (AgentType, String)> {
-    let Some(source) = agent.source.clone() else { return Ok(agent) };
+fn follow_source(path: &Path, agent: AgentType) -> (AgentType, Option<String>) {
+    let Some(source) = agent.source.clone() else { return (agent, None) };
     let text = match std::fs::read_to_string(&source) {
         Ok(text) => text,
-        Err(e) => return Err((agent, format!("Its source {source} can't be read ({e}): as last read"))),
+        Err(e) => return (agent, Some(format!("Its source {source} can't be read ({e}): as last read"))),
     };
     let md = match ClaudeAgent::read(&text) {
         Ok(md) => md,
-        Err(e) => return Err((agent, format!("Its source {source}: {e}. As last read"))),
+        Err(e) => return (agent, Some(format!("Its source {source}: {e}. As last read"))),
     };
     let mut file = agent.to_file();
     md.apply_to(&mut file);
     let source_owns = md.sprocket.names();
     if file == agent.to_file() {
-        return Ok(AgentType { source_owns, ..agent });
+        return (AgentType { source_owns, ..agent }, None);
     }
     let written = serde_yaml::to_string(&file).map_err(|e| e.to_string()).and_then(|text| {
         let temp = crate::workflow::temp_beside(path);
@@ -302,8 +299,8 @@ fn follow_source(path: &Path, agent: AgentType) -> Result<AgentType, (AgentType,
     });
     let followed = AgentType { source_owns, ..AgentType::from_file(&agent.id, file, true) };
     match written {
-        Ok(()) => Ok(followed),
-        Err(e) => Err((followed, format!("Its source {source} changed, and its file can't be written again: {e}"))),
+        Ok(()) => (followed, None),
+        Err(e) => (followed, Some(format!("Its source {source} changed, and its file can't be written again: {e}"))),
     }
 }
 
@@ -354,7 +351,8 @@ impl SprocketFront {
     fn names(&self) -> Vec<String> {
         [("ask", self.ask.is_some()), ("mcp", self.mcp.is_some()), ("allowBash", self.allow_bash.is_some()), ("board", self.board.is_some()), ("colleagues", self.colleagues.is_some())]
             .into_iter()
-            .filter_map(|(name, named)| named.then(|| name.to_string()))
+            .filter(|&(_, named)| named)
+            .map(|(name, _)| name.to_string())
             .collect()
     }
 }
