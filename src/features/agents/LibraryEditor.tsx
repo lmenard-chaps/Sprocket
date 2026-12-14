@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { useState } from 'react'
 import { api, type AppError, type LibraryEntry, type LibraryText } from '@/lib/api'
+import { guard, useUnsaved } from '@/lib/unsaved'
 
 /**
  * A skill's SKILL.md or a command's file, edited in place: Save writes the file Sprocket points to, the one Claude
@@ -15,6 +16,7 @@ export function LibraryEditor({ kind, entry, onClose }: { kind: 'skill' | 'comma
   const [draft, setDraft] = useState<string | null>(null)
   const text = draft ?? read.data?.text ?? ''
   const dirty = draft !== null && draft !== read.data?.text
+  useUnsaved(dirty, `This ${kind} has changes that aren't saved.`)
   const save = useMutation<LibraryText, AppError>({
     mutationFn: () => api.saveLibraryText(kind, entry.id, text, read.data?.text ?? ''),
     onSuccess: (saved) => {
@@ -44,7 +46,7 @@ export function LibraryEditor({ kind, entry, onClose }: { kind: 'skill' | 'comma
           type="button"
           className="flex size-10 flex-none items-center justify-center rounded-xl text-[var(--mfg)] transition-colors hover:bg-[var(--hover)] hover:text-[var(--fg)]"
           aria-label={`Close the ${kind}`}
-          title={dirty ? 'Close: what you typed is dropped' : 'Close'}
+          title="Close"
           onClick={onClose}
         >
           <X className="size-[18px]" />
@@ -67,7 +69,7 @@ export function LibraryEditor({ kind, entry, onClose }: { kind: 'skill' | 'comma
         <button type="button" className="ct-btn ct-btn-sm ct-btn-primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
           Save
         </button>
-        <button type="button" className="ct-btn ct-btn-sm" disabled={save.isPending} title="Reads the file again and drops what you typed" onClick={reload}>
+        <button type="button" className="ct-btn ct-btn-sm" disabled={save.isPending} title="Reads the file again and drops what you typed" onClick={() => guard(reload)}>
           {dirty ? 'Drop changes' : 'Reload'}
         </button>
         <span className="min-w-0 flex-1 text-xs text-[var(--mfg)]">

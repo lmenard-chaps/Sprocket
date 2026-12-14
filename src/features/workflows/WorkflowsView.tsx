@@ -3,6 +3,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { Redo2, Undo2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { guard, useUnsaved } from '@/lib/unsaved'
 import { ImportMenu } from '@/components/ImportMenu'
 import { PanelGap } from '@/components/PanelGap'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -201,6 +202,8 @@ export function WorkflowsView() {
     setLinkError(null)
     setSelectedId(id)
   }
+  // Leaving the screen asks too (another workflow is asked about below)
+  useUnsaved(editing.dirty, "This workflow has changes that aren't saved.")
   /** Leaving a workflow with unsaved edits asks first */
   const pick = (id: string) => {
     if (id === saved?.id) return
@@ -459,7 +462,7 @@ export function WorkflowsView() {
                     Open file
                   </button>
                   {editing.dirty && (
-                    <button type="button" className="ct-btn" onClick={() => (save.reset(), editing.discard())}>
+                    <button type="button" className="ct-btn" onClick={() => guard(() => (save.reset(), editing.discard()))}>
                       Discard
                     </button>
                   )}

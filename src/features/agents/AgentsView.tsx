@@ -12,6 +12,7 @@ import { useWorkflows } from '@/features/workflows/useWorkflows'
 import { api, type AgentType, type AppError, type ImportedAgents } from '@/lib/api'
 import { workLabel } from '@/lib/format'
 import { useNav } from '@/lib/nav'
+import { guard } from '@/lib/unsaved'
 import { cn } from '@/lib/utils'
 import { useAgentSignals, useMcpServers, useProposals } from '@/lib/queries'
 import { agentOf, allSteps } from '@/lib/steps'
@@ -145,7 +146,7 @@ export function AgentsView() {
             role="tab"
             id={`agents-tab-${id}`}
             aria-selected={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => id !== tab && guard(() => setTab(id))}
             className={cn(
               'h-9 rounded-[10px] px-3.5 text-[13px] font-semibold transition-colors',
               tab === id ? 'bg-[var(--panel)] text-[var(--fg)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]' : 'text-[var(--mfg)] hover:text-[var(--fg)]',

@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import { useState } from 'react'
 import { ImportMenu } from '@/components/ImportMenu'
 import { api, type AppError, type ImportedEntries } from '@/lib/api'
+import { guard } from '@/lib/unsaved'
 import { useCommands, useSkills } from '@/lib/queries'
 import { LibraryEditor } from './LibraryEditor'
 
@@ -103,7 +104,7 @@ export function SkillsSection({ kind }: { kind: keyof typeof KINDS }) {
             className="ct-row min-h-[52px] min-w-0 flex-1"
             aria-current={s.id === opened?.id ? 'true' : undefined}
             title={`Edit the ${k.noun} ${s.id}`}
-            onClick={() => setOpenId(s.id)}
+            onClick={() => s.id !== openId && guard(() => setOpenId(s.id))}
           >
             <span className="flex min-w-0 flex-1 flex-col gap-px text-left">
               <span className="truncate font-semibold ct-mono">{s.id}</span>
@@ -131,7 +132,7 @@ export function SkillsSection({ kind }: { kind: keyof typeof KINDS }) {
       ))}
       {list.data && !items.length && !list.data.problems.length && <p className="px-2 text-[13px] text-[var(--mfg)]">{k.empty}</p>}
       </div>
-      {opened && <LibraryEditor key={opened.id} kind={kind} entry={opened} onClose={() => setOpenId(null)} />}
+      {opened && <LibraryEditor key={opened.id} kind={kind} entry={opened} onClose={() => guard(() => setOpenId(null))} />}
     </section>
   )
 }

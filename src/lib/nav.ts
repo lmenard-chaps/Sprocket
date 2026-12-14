@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { guard } from './unsaved'
 
 export type ViewId = 'overview' | 'runs' | 'workflows' | 'agents' | 'integrations'
 
@@ -10,10 +11,10 @@ function fromHash(): ViewId | null {
   return VIEWS.includes(view) ? view : null
 }
 
-/** The screen shown; any screen can send you to another. */
-export const useNav = create<{ view: ViewId; go: (view: ViewId) => void }>((set) => ({
+/** The screen shown; any screen can send you to another. Leaving edits that aren't saved asks first. */
+export const useNav = create<{ view: ViewId; go: (view: ViewId) => void }>((set, get) => ({
   view: fromHash() ?? 'overview',
-  go: (view) => set({ view }),
+  go: (view) => (view === get().view ? undefined : guard(() => set({ view }))),
 }))
 
 window.addEventListener('hashchange', () => {
