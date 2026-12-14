@@ -243,6 +243,10 @@ pub fn remember(conn: &Connection, approval_id: &str, by: &str) -> Result<Option
         return Ok(None);
     }
     let (Some(step_id), Some(tool_name)) = (step_id, tool_name) else { return Ok(None) };
+    if tool_name == "AskUserQuestion" {
+        // A question to a person: its answer is for that one question
+        return Ok(None);
+    }
     let input: Value = input.and_then(|i| serde_json::from_str(&i).ok()).unwrap_or(Value::Null);
     let Some(pattern) = pattern_for(&tool_name, &input) else { return Ok(None) };
     // The step's name with no `~you` suffix is the agent a person talks to: rules belong to the step itself

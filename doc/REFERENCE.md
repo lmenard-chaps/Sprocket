@@ -48,6 +48,12 @@ Everything Sprocket does, in detail. The short version is in the [README](../REA
   - An approval step waits until someone approves it. Rejecting it can send the run back to an earlier step
     (`onReject`), with the reason passed to the agent.
   - An agent whose policy asks before a tool call waits for an answer. The answer goes back to the agent.
+  - An agent can **ask you a question** (Claude Code's `AskUserQuestion`, when its tools include it): the run waits,
+    and the card shows each question with its options to press and a line for another answer. Send gives the
+    answers to the agent; Don't answer tells it to decide by itself and say what it assumed. A question is always
+    put to a person, whatever the agent type's policy, and is never answered by an "always allow" rule. Another
+    client of the local API answers by approving with its answer as the reason: plain text answers every question,
+    a JSON object answers each by its text.
   - Closing or crashing the app marks running jobs **Interrupted**. Approval steps keep waiting. Retry resumes the
     agent's session where it stopped.
   - Each workflow has a limit on how many runs it can have at once, and a run keeps the workflow it started with.
@@ -189,10 +195,58 @@ Everything Sprocket does, in detail. The short version is in the [README](../REA
   agents folder made before this keeps its files, so add the list to them by hand.
 - **Workflows** are read from `%APPDATA%\com.sprocket.app\workflows\*.yaml`, and **agent types** from
   `%APPDATA%\com.sprocket.appgents\*.yaml`. A workflow's steps use the shared agent types. A workflow file may
-  still define its own under `agents:`, and those win for that workflow. On first start the folders get
-  [workflows/fix-a-bug.yaml](../workflows/fix-a-bug.yaml), [workflows/ask-an-agent.yaml](../workflows/ask-an-agent.yaml)
-  (what Tracket's "Ask an agent" starts: copy it into an existing folder to get it) and [agents/](agents). The editors own these files: saving
-  rewrites them, so comments written by hand are not kept.
+  still define its own under `agents:`, and those win for that workflow. The folders start empty. The editors own
+  these files: saving rewrites them, so comments written by hand are not kept.
+- **Importing agent types.** Agents › Import… takes files, Import folder… every `*.md`, `*.yaml` and `*.yml` in a
+  folder (not its subfolders), such as a `.claude/agents` folder. A Sprocket agent type (`.yaml`) is copied. A Claude
+  Code agent (`.md` with front matter) becomes an agent type named after its `name` (else the file's name) that
+  keeps `source:`, the file's path, and follows it: each time Sprocket loads its agent types (the Agents screen, a
+  run starting) it reads the file again and writes what changed. From the file: `description`, `tools` (a list or
+  `Read, Grep`; none: all), the body as instructions, and `model` when the file names one (`sonnet`, `opus`,
+  `haiku` become the current full ids; none or `inherit`: Sprocket's model is kept). The rest (when to ask, which
+  defaults to before writes, MCP servers, limits, board, colleagues) is set in Sprocket, unless the file says it
+  under a `sprocket:` key, which Claude Code ignores: `ask`, `mcp`, `allowBash`, `board`, `colleagues`. Each one it
+  names is the file's from then on (a change made in Sprocket is undone at the next load); each one it leaves out
+  stays Sprocket's, and is shown read-only in the editor like the file's other fields. A `sprocket:` key that can't
+  be read (a wrong name, front matter that isn't YAML) is an error, never dropped. The fields from the file
+  are read-only in the editor, and an agent type that follows a file isn't reviewed: Unlink keeps what it last
+  read and makes it an ordinary agent type. A missing or unreadable file keeps the agent type as it was last read,
+  with a warning. An agent type of the same name is never written over; importing a folder again adds its new
+  files and passes over the ones already followed.
+- **Importing workflows.** Workflows › Import… takes workflow files (`.yaml`), Folder… every `*.yaml` and `*.yml`
+  in a folder (not its subfolders). Each is named after its file, keeps `source:`, the file's path, and follows it
+  the same way: each time Sprocket loads its workflows (the screens, a run or a trigger starting) the file is read
+  again, and when it says something new the workflow is written with it as its next version. Sprocket keeps its
+  own two things: where nodes were placed in the editor and which triggers are on (Save writes only those). An
+  imported workflow's triggers start off, so nothing starts by itself until it is turned on here; a trigger is off
+  when it is off here or in the file. A source that doesn't work when the workflow does (an edit half done) is
+  not taken until it does. Moving a workflow's own agent type to the shared ones
+  needs it unlinked first. A workflow whose agent types aren't there yet is added, and says what it misses until
+  they are: import the agents first. Unlink, a missing source and importing again work as for agent types.
+  A workflow file that doesn't load is listed with why, and can still be opened (the file it follows, for an
+  imported one), unlinked and deleted.
+- **Skills.** Agents › Skills › Import… takes a Claude Code skill's folder (it has a `SKILL.md`), or a folder of
+  them such as `.claude/skills`. Sprocket keeps a pointer, `%APPDATA%\com.sprocket.app\skills\<name>.yaml` with
+  `source:` the folder, named after the SKILL.md `name` (else the folder's); the folder is read as it is each time.
+  An agent step lists the ones it gets (`skills: [plain-style]`, or the Skills chips in the step's inspector).
+  When it starts, the agent host copies their folders into a plugin of that session's own, `sprocket-skills`, so
+  the agent loads them with the Skill tool as `sprocket-skills:<name>`; the step's prompt names them. Skill is added
+  to an agent type's tool list for that step, and loading a skill is asked about only by an agent type that asks
+  before every action. The user's own skills
+  (`~/.claude/skills`) are there as before. A step whose skill isn't in Sprocket, or whose folder is gone, fails and
+  says which; Remove forgets a skill and leaves its folder. Team members and questions to colleagues don't get the
+  step's skills; a chat on a step's session does.
+- A step that lists skills or commands gets those and no other: the skills and commands of `~/.claude` are left
+  out of its session, so they cost no context and none of the same name is picked in the step's place.
+- **A step's model.** An agent step can name the model it runs on instead of its agent type's (`model: haiku`, or a
+  full id; Model, in the step's inspector): a small one for a summary, a large one for a hard review, with no new
+  agent type.
+- **Commands** work the same way. Agents › Commands › Import takes command files (`.md`, as in
+  `.claude/commands`) or a folder of them; each is named after its file, as in Claude Code (its `name:` is a title,
+  and front matter is optional). Sprocket keeps `commands\<name>.yaml` with `source:` the file. An agent step lists
+  the ones its agent may run (`commands: [scloud-commit]`); the host copies them into the same plugin, and the agent
+  runs them with the Skill tool and their arguments, as `sprocket-skills:<name>`, which the step's prompt names. A
+  command of the same name in `~/.claude/commands` stays there too; the prompt's full name picks Sprocket's copy.
 - **Agent host** (`agent-host/`, Node + Claude Agent SDK). The app starts it, restarts it with a backoff if it dies,
   and kills it with its agents on quit. It also exits by itself if the app dies.
 - **SQLite** at `%APPDATA%\com.sprocket.app\sprocket.sqlite`: runs, jobs, agent messages, approvals and

@@ -404,6 +404,9 @@ pub fn start(conn: &Connection, out: &mut Out, agents_dir: &Path, agent_id: &str
     }
     let list = agent::load_all(agents_dir)?;
     let shared = list.agents.iter().find(|a| a.agent.id == agent_id).ok_or_else(|| AppError::new("notFound", "No such shared agent type"))?;
+    if let Some(source) = &shared.agent.source {
+        return Err(AppError::new("conflict", format!("Its instructions come from {source}: change them there, or unlink it first")));
+    }
     let file = std::fs::read_to_string(&shared.file)?;
     let signals = open_signals(conn)?.remove(agent_id).unwrap_or_default();
     if signals.is_empty() {

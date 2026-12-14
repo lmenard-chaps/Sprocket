@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { KindIcon } from '@/components/FlowGraph'
 import { edgeKey, KINDS, type Flow, type FlowEdge, type FlowKind } from '@/lib/flow'
 import type { ActionKind, AgentType, OutputType, StepScript, WorkflowDraft, WorkflowStep } from '@/lib/api'
+import { useCommands, useSkills } from '@/lib/queries'
 import { findPlace, readable } from '@/lib/steps'
 import { TriggersPanel } from './TriggersPanel'
 import type { WorkflowEditing } from './useWorkflowDraft'
@@ -192,6 +193,57 @@ function LinkPanel({ flow, link, onSelect, onDelete }: { flow: Flow; link: FlowE
  * The selected node's settings, as in the canvas's inspector. Changes go to the draft; Save in the toolbar
  * writes the file, after the same checks as loading it.
  */
+const STEP_MODELS = ['opus', 'sonnet', 'haiku', 'fable']
+
+/** The skills or commands an agent step is given: pressed ones are; one not in Sprocket (any more) shows as missing */
+function StepSkills({ kind, value, onChange }: { kind: 'skill' | 'command'; value: string[]; onChange: (v: string[]) => void }) {
+  const skills = useSkills().data?.items
+  const commands = useCommands().data?.items
+  const known = (kind === 'skill' ? skills : commands) ?? []
+  const title = kind === 'skill' ? 'Skills' : 'Commands'
+  const all = [...known.map((s) => s.id), ...value.filter((v) => !known.some((s) => s.id === v))]
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="ct-label">{title}</span>
+      {all.length === 0 ? (
+        <span className="text-xs text-ct-text-3">
+          No {kind} in Sprocket yet: import some in Agents › {title}.
+        </span>
+      ) : (
+        <div role="group" aria-label={title} className="flex flex-wrap gap-1.5">
+          {all.map((id) => {
+            const on = value.includes(id)
+            const skill = known.find((s) => s.id === id)
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={on}
+                title={skill ? (skill.description ?? skill.source) : 'Not in Sprocket: the step fails until it is imported'}
+                onClick={() => onChange(on ? value.filter((v) => v !== id) : [...value, id])}
+                className="inline-flex min-h-8 items-center rounded-[16px] border px-3 text-xs font-medium ct-mono"
+                style={
+                  on
+                    ? { background: 'var(--ct-accent-soft)', color: skill ? 'var(--ct-accent-text)' : 'var(--t-f)', borderColor: 'var(--ct-accent-ring)' }
+                    : { background: 'var(--ct-surface)', color: 'var(--ct-text-3)', borderColor: 'var(--ct-control)' }
+                }
+              >
+                {id}
+                {!skill && ' (missing)'}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <span className="text-xs text-ct-text-3">
+        {kind === 'skill'
+          ? 'Its agent gets these Claude Code skills, read from their folders when the step starts.'
+          : 'Its agent can run these Claude Code commands, with their arguments, read from their files when the step starts.'}
+      </span>
+    </div>
+  )
+}
+
 export function WorkflowInspector({
   draft,
   editing,
@@ -346,6 +398,18 @@ export function WorkflowInspector({
               </Field>
               <Field label="Extra instructions for this step" htmlFor="n-instr" help={<>Use {'{{ … }}'} to put in what it can read.</>}>
                 <textarea id="n-instr" rows={5} className="ct-input h-auto py-2.5 leading-normal" value={step.instructions ?? ''} onChange={(e) => set({ instructions: e.target.value })} />
+              </Field>
+              <StepSkills kind="skill" value={step.skills ?? []} onChange={(skills) => set({ skills })} />
+              <StepSkills kind="command" value={step.commands ?? []} onChange={(commands) => set({ commands })} />
+              <Field label="Model" htmlFor="n-model" help="Its agent type's, unless this step needs another: a small one for a summary, a large one for a hard review.">
+                <select id="n-model" className="ct-input" value={step.model ?? ''} onChange={(e) => set({ model: e.target.value || null })}>
+                  <option value="">The agent type's</option>
+                  {[...STEP_MODELS, ...(step.model && !STEP_MODELS.includes(step.model) ? [step.model] : [])].map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
               </Field>
               <label className="flex cursor-pointer items-start gap-2.5">
                 <input type="checkbox" className="mt-0.5 size-4" checked={step.findings ?? false} onChange={(e) => set({ findings: e.target.checked })} />

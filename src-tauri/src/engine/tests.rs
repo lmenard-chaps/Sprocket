@@ -180,6 +180,46 @@ fn a_tool_ask_waits_then_its_answer_goes_back_to_the_host() {
 }
 
 #[test]
+fn a_step_gets_its_skills_and_fails_without_them() {
+    let w = world();
+    let root = w._dir.path();
+    let with_skill = PLAN_APPROVE_BUILD.replace("- id: plan\n  agent: planner\n", "- id: plan\n  agent: planner\n  skills: [plain-style]\n  commands: [scloud-commit]\n  model: haiku\n");
+    std::fs::write(root.join("workflows").join("fix-a-bug.yaml"), &with_skill).unwrap();
+
+    // Not imported: the step fails and says why
+    let run = w.start();
+    let view = w.run(&run.id);
+    assert_eq!(view.state, "failed");
+    assert!(view.jobs[0].error.as_deref().unwrap().contains("isn't in Sprocket"), "{:?}", view.jobs[0].error);
+
+    let folder = root.join("my-skills").join("plain-style");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "---\nname: plain-style\ndescription: Plain\n---\nWrite plainly.\n").unwrap();
+    crate::skill::import(crate::skill::Kind::Skill, &root.join("skills"), std::slice::from_ref(&folder)).unwrap();
+    // The skill alone isn't enough: its command is missing too
+    let run = w.start();
+    assert!(w.run(&run.id).jobs[0].error.as_deref().unwrap().contains("The command `scloud-commit` isn't in Sprocket"));
+    let command = root.join("my-commands").join("scloud-commit.md");
+    std::fs::create_dir_all(command.parent().unwrap()).unwrap();
+    std::fs::write(&command, "---\nname: Commit\ndescription: Commits\n---\nCommit $ARGUMENTS\n").unwrap();
+    crate::skill::import(crate::skill::Kind::Command, &root.join("commands"), &[command]).unwrap();
+    let run = w.start();
+    let spec = w.fake.sent.lock().unwrap().iter().rev().find_map(|m| match m {
+        CoreMessage::JobStart { agent, prompt, .. } => Some((agent.skills.clone(), prompt.clone(), agent.commands.clone(), agent.model.clone())),
+        _ => None,
+    });
+    let (skills, prompt, commands, model) = spec.expect("a job.start");
+    assert_eq!(model, "claude-haiku-5-5", "the step's model, over the planner's");
+    assert!(commands.len() == 1 && std::path::Path::new(&commands[0].path).ends_with("my-commands/scloud-commit.md"));
+    assert!(prompt.contains("these commands: `sprocket-skills:scloud-commit`"));
+    assert_eq!(skills.len(), 1);
+    assert_eq!((skills[0].name.as_str(), skills[0].description.as_deref()), ("plain-style", Some("Plain")));
+    assert!(std::path::Path::new(&skills[0].path).ends_with("my-skills/plain-style"));
+    assert!(prompt.contains("`sprocket-skills:plain-style`"));
+    assert_eq!(w.run(&run.id).state, "running");
+}
+
+#[test]
 fn a_failed_job_fails_the_run_and_can_be_retried_with_its_session() {
     let w = world();
     let run = w.start();

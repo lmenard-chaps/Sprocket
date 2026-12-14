@@ -143,7 +143,14 @@ export function AgentEditor({
     void queryClient.invalidateQueries({ queryKey: ['agents'] })
     void queryClient.invalidateQueries({ queryKey: ['workflows'] })
   }
-  const save = useMutation<AgentType, AppError>({ mutationFn: () => api.saveAgent(agent.id, draft, false), onSuccess: reload })
+  const save = useMutation<AgentType, AppError>({
+    mutationFn: () => api.saveAgent(agent.id, draft, false),
+    // What was written: an agent type that follows its file keeps what the file says
+    onSuccess: (saved) => {
+      setDraft(draftOf(saved))
+      reload()
+    },
+  })
   const remove = useMutation<void, AppError>({
     mutationFn: () => api.deleteAgent(agent.id),
     onSuccess: () => {
@@ -151,7 +158,14 @@ export function AgentEditor({
       onDeleted()
     },
   })
-  const error = (save.error ?? remove.error)?.message
+  const unlink = useMutation<AgentType, AppError>({ mutationFn: () => api.unlinkAgent(agent.id), onSuccess: reload })
+  const error = (save.error ?? remove.error ?? unlink.error)?.message
+  // Follows a Claude Code agent file: what it reads from there is changed in that file
+  const linked = !!agent.source
+  const fromFile = linked ? 'From the agent file: change it there' : undefined
+  // What only Sprocket has, unless the file says it under `sprocket:`: then it is the file's too
+  const owns = (key: string) => linked && (agent.sourceOwns ?? []).includes(key)
+  const ownedTitle = 'Set in the agent file, under sprocket: change it there'
 
   return (
     <div className="flex flex-col gap-[22px]">
@@ -176,6 +190,22 @@ export function AgentEditor({
         </div>
       </div>
       {error && <p className="text-[13px] text-ct-failed">{error}</p>}
+      {linked && (
+        <section className="ct-tile flex flex-wrap items-center gap-3 p-4">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="font-medium">Follows a Claude Code agent file</span>
+            <span className="truncate text-xs text-ct-text-3 ct-mono" title={agent.source ?? undefined}>
+              {agent.source}
+            </span>
+            <span className="text-xs text-ct-text-3">
+              Its description, tools, instructions and model (when the file names one) are read from it each time Sprocket loads its agent types. The rest is set here.
+            </span>
+          </span>
+          <button type="button" className="ct-btn" disabled={unlink.isPending} title="Keep what it last read, and edit it here from now on" onClick={() => unlink.mutate()}>
+            Unlink
+          </button>
+        </section>
+      )}
 
       <Card title="General">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
@@ -202,15 +232,23 @@ export function AgentEditor({
         <span className="-mt-2 text-xs text-[var(--mfg)]">Each of its sessions stops at the first limit it reaches. Left empty: no limit of its own.</span>
         <label className="flex flex-col gap-1.5">
           <span className="ct-label">Description</span>
-          <textarea className="ct-input h-auto py-2.5 leading-normal" rows={2} value={draft.description ?? ''} onChange={(e) => set('description', e.target.value)} />
+          <textarea className="ct-input h-auto py-2.5 leading-normal" rows={2} readOnly={linked} title={fromFile} value={draft.description ?? ''} onChange={(e) => set('description', e.target.value)} />
         </label>
       </Card>
 
       <Card title="Access">
         <div className="flex flex-col gap-2">
           <span className="ct-label">MCP servers it can use</span>
-          <Toggles label="MCP servers it can use" options={mcpServers} value={draft.mcp} onChange={(v) => set('mcp', v)} />
-          <AddServer taken={[...mcpServers, ...draft.mcp]} onAdd={(name) => set('mcp', [...draft.mcp, name])} />
+          {owns('mcp') ? (
+            <span className="text-[13px] ct-mono" title={ownedTitle}>
+              {draft.mcp.join(', ') || 'None'}
+            </span>
+          ) : (
+            <>
+              <Toggles label="MCP servers it can use" options={mcpServers} value={draft.mcp} onChange={(v) => set('mcp', v)} />
+              <AddServer taken={[...mcpServers, ...draft.mcp]} onAdd={(name) => set('mcp', [...draft.mcp, name])} />
+            </>
+          )}
           <span className="text-xs text-ct-text-3">
             {draft.mcp.length ? 'Only these; the others are refused.' : 'None: no MCP tool is even loaded, which saves context.'}
             {mcpServers.length === 0 && ' Your servers are listed here once an agent with one has run; until then, add one by its name.'}
@@ -218,18 +256,24 @@ export function AgentEditor({
         </div>
         <div className="flex flex-col gap-2">
           <span className="ct-label">Tools</span>
-          <Toggles label="Tools" options={TOOLS} value={draft.tools} onChange={(v) => set('tools', v)} mono />
+          {linked ? (
+            <span className="text-[13px] ct-mono" title={fromFile}>
+              {draft.tools.join(', ') || 'All'}
+            </span>
+          ) : (
+            <Toggles label="Tools" options={TOOLS} value={draft.tools} onChange={(v) => set('tools', v)} mono />
+          )}
           <span className="text-xs text-ct-text-3">{draft.tools.length ? 'Only these.' : "None pressed: all of Claude Code's tools."}</span>
         </div>
         <label className="flex cursor-pointer items-start gap-2.5">
-          <input type="checkbox" className="mt-0.5 size-4" checked={draft.board} onChange={(e) => set('board', e.target.checked)} />
+          <input type="checkbox" className="mt-0.5 size-4" checked={draft.board} disabled={owns('board')} title={owns('board') ? ownedTitle : undefined} onChange={(e) => set('board', e.target.checked)} />
           <span className="flex flex-col gap-0.5">
             <span className="font-medium">Posts to the run's board</span>
             <span className="text-xs text-ct-text-3">It can always read the board, when its workflow has one.</span>
           </span>
         </label>
         <label className="flex cursor-pointer items-start gap-2.5">
-          <input type="checkbox" className="mt-0.5 size-4" checked={draft.colleagues} onChange={(e) => set('colleagues', e.target.checked)} />
+          <input type="checkbox" className="mt-0.5 size-4" checked={draft.colleagues} disabled={owns('colleagues')} title={owns('colleagues') ? ownedTitle : undefined} onChange={(e) => set('colleagues', e.target.checked)} />
           <span className="flex flex-col gap-0.5">
             <span className="font-medium">Asks colleagues</span>
             <span className="text-xs text-ct-text-3">It may ask the agent types its workflow allows a question, with ask_agent.</span>
@@ -246,7 +290,7 @@ export function AgentEditor({
                   className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-[var(--panel)] px-3 py-2.5"
                   style={{ boxShadow: on ? 'inset 0 0 0 2px var(--m2)' : 'inset 0 0 0 1px var(--line)' }}
                 >
-                  <input type="radio" name={`ask-${agent.id}`} className="mt-0.5" checked={on} onChange={() => set('ask', a.id)} />
+                  <input type="radio" name={`ask-${agent.id}`} className="mt-0.5" checked={on} disabled={owns('ask')} title={owns('ask') ? ownedTitle : undefined} onChange={() => set('ask', a.id)} />
                   <span className="flex flex-col gap-0.5">
                     <span className="font-medium">{a.label}</span>
                     <span className="text-xs text-ct-text-3">{a.help}</span>
@@ -261,7 +305,14 @@ export function AgentEditor({
       <Card>
         <label className="flex flex-col gap-1.5">
           <span className="ct-label">Instructions</span>
-          <textarea className="ct-input h-auto py-2.5 leading-normal" rows={6} value={draft.instructions ?? ''} onChange={(e) => set('instructions', e.target.value)} />
+          <textarea
+            className="ct-input h-auto py-2.5 leading-normal"
+            rows={linked ? 14 : 6}
+            readOnly={linked}
+            title={fromFile}
+            value={draft.instructions ?? ''}
+            onChange={(e) => set('instructions', e.target.value)}
+          />
           <span className="text-xs text-ct-text-3">Added to every step this agent type does, before the step's own instructions.</span>
         </label>
       </Card>

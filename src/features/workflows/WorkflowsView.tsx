@@ -1,16 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Redo2, Undo2 } from 'lucide-react'
+import { open as openDialog } from '@tauri-apps/plugin-dialog'
+import { Redo2, Undo2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ImportMenu } from '@/components/ImportMenu'
 import { PanelGap } from '@/components/PanelGap'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { FlowGraph, KindIcon } from '@/components/FlowGraph'
 import { designSub, edgeKey, KINDS, workflowFlow } from '@/lib/flow'
 import { useAgents } from '@/features/agents/useAgents'
 import { useRuns } from '@/features/runs/useRuns'
-import { api, type AgentType, type AppError, type StepKind, type Workflow, type WorkflowDraft } from '@/lib/api'
+import { api, type AgentType, type AppError, type ImportedWorkflows, type StepKind, type Workflow, type WorkflowDraft } from '@/lib/api'
 import { findPlace } from '@/lib/steps'
-import { draftProblems, useWorkflowDraft } from './useWorkflowDraft'
+import { draftOf, draftProblems, useWorkflowDraft } from './useWorkflowDraft'
 import { useWorkflows } from './useWorkflows'
 import { WorkflowInspector } from './WorkflowInspector'
 
@@ -74,11 +76,14 @@ export function WorkflowsView() {
   const workflows = data?.workflows ?? []
   const runs = useRuns().data ?? []
   const problems = data?.problems ?? []
+  // Files that don't load, listed with what can be done with them; the other problems as they are
+  const broken = data?.broken ?? []
+  const looseProblems = problems.filter((p) => !broken.some((b) => b.file === p.file))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [nodeByWorkflow, setNodeByWorkflow] = useState<Record<string, string>>({})
   const [newName, setNewName] = useState<string | null>(null)
   // What waits for a yes: deleting this workflow, or leaving its unsaved edits for another one
-  const [confirming, setConfirming] = useState<{ type: 'delete' } | { type: 'leave'; to: string } | null>(null)
+  const [confirming, setConfirming] = useState<{ type: 'delete'; id: string; name: string } | { type: 'leave'; to: string } | null>(null)
   const [linkError, setLinkError] = useState<string | null>(null)
   const saved = workflows.find((w) => w.id === selectedId) ?? workflows[0]
   const editing = useWorkflowDraft(saved)
@@ -130,17 +135,38 @@ export function WorkflowsView() {
       reload()
     },
   })
-  const remove = useMutation<void, AppError>({
-    mutationFn: () => api.deleteWorkflow(saved!.id),
+  const remove = useMutation<void, AppError, string>({
+    mutationFn: (id) => api.deleteWorkflow(id),
     onSuccess: () => {
       setConfirming(null)
       setSelectedId(null)
       reload()
     },
   })
-  const problem = linkError ?? (save.error ?? create.error ?? remove.error)?.message
+  const importer = useMutation<ImportedWorkflows | null, AppError, 'files' | 'folder'>({
+    mutationFn: async (what) => {
+      const picked =
+        what === 'folder'
+          ? await openDialog({ directory: true, title: 'Import the workflows in a folder' })
+          : await openDialog({ multiple: true, title: 'Import workflows', filters: [{ name: 'Workflows', extensions: ['yaml', 'yml'] }] })
+      const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked]
+      return paths.length ? api.importWorkflows(paths) : null
+    },
+    onSuccess: (done) => {
+      if (done?.workflows.length === 1 && !editing.dirty) setSelectedId(done.workflows[0])
+      reload()
+    },
+  })
+  const unlink = useMutation<void, AppError, string>({ mutationFn: (id) => api.unlinkWorkflow(id), onSuccess: reload })
+  const problem = linkError ?? (save.error ?? create.error ?? remove.error ?? unlink.error)?.message
+  // Follows a workflow file: only where the nodes are placed and which triggers are on are saved here
+  const linked = !!saved?.source
+  const withoutLayout = (d: WorkflowDraft) => JSON.stringify({ ...d, layout: {}, triggers: d.triggers.map((t) => ({ ...t, off: false })) })
+  const changedInFile = linked && !!draft && !!saved && withoutLayout(draft) !== withoutLayout(draftOf(saved))
   // What keeps Save off while the graph is being changed: told when hovering it
-  const blockers = draft && editing.dirty ? draftProblems(draft) : []
+  const blockers = draft && editing.dirty
+    ? [...(changedInFile ? ['It follows its workflow file: change it there, or unlink it. Only where nodes are placed and which triggers are on are saved here.'] : []), ...draftProblems(draft)]
+    : []
 
   // The editor's keys. Not while typing in a field, nor under a dialog
   useEffect(() => {
@@ -188,12 +214,39 @@ export function WorkflowsView() {
         <ResizablePanel id="wf-list" defaultSize="20%" minSize="14%" maxSize="35%">
           <section aria-label="Workflows" className="flex h-full flex-col gap-4 overflow-y-auto rounded-[22px] bg-[var(--panel)] p-3.5">
             <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2.5 px-2 pt-1.5 pb-2.5">
-                <h1 className="flex-1 text-base font-semibold">Workflows</h1>
-                <button type="button" className="ct-btn ct-btn-sm" onClick={() => setNewName('')}>
-                  New
-                </button>
+              <div className="flex flex-wrap items-center gap-2 px-2 pt-1.5 pb-2.5">
+                <h1 className="mr-auto flex-none text-base font-semibold">Workflows</h1>
+                <span className="flex flex-none gap-2">
+                  <ImportMenu
+                    busy={importer.isPending}
+                    filesHelp="Workflow files (.yaml), followed as they change"
+                    folderHelp="Every workflow file in a folder"
+                    onPick={(what) => importer.mutate(what)}
+                  />
+                  <button type="button" className="ct-btn ct-btn-sm flex-none" onClick={() => setNewName('')}>
+                    New
+                  </button>
+                </span>
               </div>
+              {importer.error && <p className="px-2 pb-2 text-xs text-[var(--t-f)]">{importer.error.message}</p>}
+              {importer.data && (
+                <div className="mb-2 flex flex-col gap-1 rounded-xl bg-[var(--raise)] p-2.5 text-xs">
+                  <span className="flex items-center gap-2">
+                    <span className="flex-1">
+                      Imported {importer.data.workflows.length} workflow{importer.data.workflows.length === 1 ? '' : 's'}
+                      {importer.data.workflows.length > 0 && `: ${importer.data.workflows.join(', ')}`}
+                    </span>
+                    <button type="button" className="text-[var(--mfg)] hover:text-[var(--fg)]" aria-label="Dismiss" onClick={() => importer.reset()}>
+                      <X className="size-3.5" />
+                    </button>
+                  </span>
+                  {importer.data.problems.map((p) => (
+                    <span key={`${p.file}:${p.message}`} className="text-[var(--t-f)]">
+                      {p.file.split(/[\\/]/).at(-1)}: {p.message}
+                    </span>
+                  ))}
+                </div>
+              )}
               {newName !== null && (
                 <form
                   className="mb-2 flex gap-1.5"
@@ -222,14 +275,61 @@ export function WorkflowsView() {
                   </button>
                 )
               })}
-              {problems.map((p) => (
-                <div key={p.file} className="rounded-xl bg-[var(--t-f-bg)] p-2.5 text-xs">
+              {broken.map((b) => (
+                <div key={b.file} className="flex flex-col gap-1.5 rounded-xl bg-[var(--t-f-bg)] p-2.5 text-xs">
+                  <span className="flex min-w-0 flex-col gap-px">
+                    <span className="truncate text-[13px] font-semibold">{b.name ?? b.id}</span>
+                    <span className="truncate text-[var(--mfg)] ct-mono" title={b.source ?? b.file}>
+                      {b.source ? `Follows ${b.source.split(/[\\/]/).at(-1)}` : b.file.split(/[\\/]/).at(-1)}
+                    </span>
+                  </span>
+                  {problems
+                    .filter((p) => p.file === b.file)
+                    .map((p) => (
+                      <p key={p.message} className="text-[var(--t-f)]">
+                        {p.message}
+                      </p>
+                    ))}
+                  <span className="flex flex-wrap gap-1.5">
+                    <button type="button" className="ct-btn ct-btn-sm" title={b.source ?? b.file} onClick={() => void api.openWorkflowFile(b.source ?? b.file).catch(() => {})}>
+                      Open file
+                    </button>
+                    {b.source && (
+                      <button type="button" className="ct-btn ct-btn-sm" disabled={unlink.isPending} title="Keep it as it is, and edit it here from now on" onClick={() => unlink.mutate(b.id)}>
+                        Unlink
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ct-btn ct-btn-sm ct-btn-ghost ct-btn-danger"
+                      disabled={remove.isPending}
+                      onClick={() => (remove.reset(), setConfirming({ type: 'delete', id: b.id, name: b.name ?? b.id }))}
+                    >
+                      Delete
+                    </button>
+                  </span>
+                </div>
+              ))}
+              {looseProblems.map((p) => (
+                <div key={`${p.file}:${p.message}`} className="rounded-xl bg-[var(--t-f-bg)] p-2.5 text-xs">
                   <p className="font-semibold break-all ct-mono">{p.file.split(/[\\/]/).at(-1)}</p>
                   <p className="text-[var(--t-f)]">{p.message}</p>
                 </div>
               ))}
             </div>
 
+            {linked && (
+              <div className="ct-tile flex flex-col gap-2 p-3.5">
+                <span className="text-[13px] font-semibold">Follows a workflow file</span>
+                <span className="text-xs break-all text-[var(--mfg)] ct-mono">{saved?.source}</span>
+                <span className="text-xs text-[var(--mfg)]">
+                  Read again each time Sprocket loads its workflows. Change it in that file; here, only where nodes are placed and which triggers are on are kept. Its triggers start off: turn them on here.
+                </span>
+                <button type="button" className="ct-btn ct-btn-sm self-start" disabled={unlink.isPending} title="Keep what it last read, and edit it here from now on" onClick={() => unlink.mutate(saved!.id)}>
+                  Unlink
+                </button>
+              </div>
+            )}
             {draft && (
               <div className="ct-tile flex flex-col gap-2.5 p-3.5">
                 <span className="text-[13px] font-semibold">Workflow settings</span>
@@ -352,7 +452,7 @@ export function WorkflowsView() {
                       <Redo2 className="size-4" />
                     </button>
                   </div>
-                  <button type="button" className="ct-btn ct-btn-ghost ct-btn-danger" disabled={remove.isPending} onClick={() => (remove.reset(), setConfirming({ type: 'delete' }))}>
+                  <button type="button" className="ct-btn ct-btn-ghost ct-btn-danger" disabled={remove.isPending} onClick={() => (remove.reset(), setConfirming({ type: 'delete', id: saved.id, name: saved.name }))}>
                     Delete
                   </button>
                   <button type="button" className="ct-btn" onClick={() => void api.openWorkflowFile(saved.file)}>
@@ -452,13 +552,13 @@ export function WorkflowsView() {
           </aside>
         </ResizablePanel>
       </ResizablePanelGroup>
-      {confirming?.type === 'delete' && saved && (
+      {confirming?.type === 'delete' && (
         <ConfirmDialog
-          title={`Delete the workflow "${saved.name}"?`}
+          title={`Delete the workflow "${confirming.name}"?`}
           confirm="Delete workflow"
           danger
           busy={remove.isPending}
-          onConfirm={() => remove.mutate()}
+          onConfirm={() => remove.mutate(confirming.id)}
           onCancel={() => setConfirming(null)}
         >
           <p>Its file is deleted. Its past runs are kept, and runs still going finish with the workflow they started with.</p>

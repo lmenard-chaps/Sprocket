@@ -136,7 +136,13 @@ pub fn open_workflow_file(app: tauri::AppHandle, ctx: State<'_, Arc<Ctx>>, file:
         .ok()
         .zip(ctx.workflows_dir.canonicalize().ok())
         .is_some_and(|(p, dir)| p.starts_with(dir));
-    if !inside {
+    // Or the file a workflow follows
+    let followed = || {
+        let Ok(list) = workflow::load_all(&ctx.workflows_dir) else { return false };
+        let same = |s: &Option<String>| s.as_deref().is_some_and(|s| std::path::Path::new(s) == path);
+        list.workflows.iter().any(|w| same(&w.source)) || list.broken.iter().any(|b| same(&b.source))
+    };
+    if !inside && !followed() {
         return Err(AppError::new("invalid", "Not a file of the workflows folder"));
     }
     app.opener()
@@ -253,6 +259,74 @@ pub async fn delete_workflow(ctx: State<'_, Arc<Ctx>>, id: String) -> Result<()>
 #[tauri::command]
 pub async fn save_agent(ctx: State<'_, Arc<Ctx>>, id: String, draft: AgentDraft, create: bool) -> Result<agent::AgentType> {
     catalog::save_agent(&dirs(&ctx), &id, draft, create)
+}
+
+/// Adds shared agent types from files or folders: Claude Code agents (`.md`) and Sprocket's own (`.yaml`).
+#[tauri::command]
+pub async fn import_agents(ctx: State<'_, Arc<Ctx>>, paths: Vec<String>) -> Result<catalog::ImportedAgents> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    catalog::import_agents(&dirs(&ctx), &paths)
+}
+
+fn library(ctx: &Ctx, kind: crate::skill::Kind) -> std::path::PathBuf {
+    kind.dir_next_to(&ctx.workflows_dir)
+}
+
+/// The skills steps can be given, read from their folders, and the ones that can't be read.
+#[tauri::command]
+pub async fn list_skills(ctx: State<'_, Arc<Ctx>>) -> Result<crate::skill::Library> {
+    Ok(crate::skill::load_all(crate::skill::Kind::Skill, &library(&ctx, crate::skill::Kind::Skill))?)
+}
+
+/// Adds skills from their folders: a skill's folder (or its SKILL.md), or a folder of them such as `.claude/skills`.
+#[tauri::command]
+pub async fn import_skills(ctx: State<'_, Arc<Ctx>>, paths: Vec<String>) -> Result<crate::skill::Imported> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    Ok(crate::skill::import(crate::skill::Kind::Skill, &library(&ctx, crate::skill::Kind::Skill), &paths)?)
+}
+
+/// Forgets a skill; its folder stays as it is.
+#[tauri::command]
+pub async fn remove_skill(ctx: State<'_, Arc<Ctx>>, id: String) -> Result<()> {
+    crate::skill::remove(crate::skill::Kind::Skill, &library(&ctx, crate::skill::Kind::Skill), &id).map_err(|e| AppError::new("notFound", e))
+}
+
+/// The commands steps can be given, read from their files, and the ones that can't be read.
+#[tauri::command]
+pub async fn list_commands(ctx: State<'_, Arc<Ctx>>) -> Result<crate::skill::Library> {
+    Ok(crate::skill::load_all(crate::skill::Kind::Command, &library(&ctx, crate::skill::Kind::Command))?)
+}
+
+/// Adds commands from their files: a command's `.md`, or a folder of them such as `.claude/commands`.
+#[tauri::command]
+pub async fn import_commands(ctx: State<'_, Arc<Ctx>>, paths: Vec<String>) -> Result<crate::skill::Imported> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    Ok(crate::skill::import(crate::skill::Kind::Command, &library(&ctx, crate::skill::Kind::Command), &paths)?)
+}
+
+/// Forgets a command; its file stays as it is.
+#[tauri::command]
+pub async fn remove_command(ctx: State<'_, Arc<Ctx>>, id: String) -> Result<()> {
+    crate::skill::remove(crate::skill::Kind::Command, &library(&ctx, crate::skill::Kind::Command), &id).map_err(|e| AppError::new("notFound", e))
+}
+
+/// Adds workflows that follow workflow files (`.yaml`), or the ones in folders.
+#[tauri::command]
+pub async fn import_workflows(ctx: State<'_, Arc<Ctx>>, paths: Vec<String>) -> Result<catalog::ImportedWorkflows> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    catalog::import_workflows(&dirs(&ctx), &paths)
+}
+
+/// Stops a workflow from following the file it was imported from.
+#[tauri::command]
+pub async fn unlink_workflow(ctx: State<'_, Arc<Ctx>>, id: String) -> Result<()> {
+    catalog::unlink_workflow(&dirs(&ctx), &id)
+}
+
+/// Stops a shared agent type from following the Claude Code agent file it was imported from.
+#[tauri::command]
+pub async fn unlink_agent(ctx: State<'_, Arc<Ctx>>, id: String) -> Result<agent::AgentType> {
+    catalog::unlink_agent(&dirs(&ctx), &id)
 }
 
 #[tauri::command]

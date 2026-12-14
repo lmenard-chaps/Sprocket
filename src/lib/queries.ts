@@ -8,6 +8,10 @@ export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: api.sta
 export const useActivity = (limit = 30) =>
   useQuery({ queryKey: ['runs', 'activity', limit], queryFn: () => api.activity(limit) })
 
+/** The skills steps can be given, read from their folders whenever a screen that shows them opens */
+export const useSkills = () => useQuery({ queryKey: ['skills'], queryFn: api.skills })
+/** The commands steps can be given, read from their files */
+export const useCommands = () => useQuery({ queryKey: ['commands'], queryFn: api.commands })
 export const useMcpServers = () => useQuery({ queryKey: ['runs', 'mcp'], queryFn: api.mcpServers })
 
 /** What went wrong for each shared agent type in its latest runs; reloaded with the runs (see useRunsLive). */

@@ -10,6 +10,7 @@ mod expr;
 mod host;
 mod notify;
 mod settings;
+mod skill;
 mod token;
 mod tray;
 mod workflow;
@@ -274,6 +275,16 @@ pub fn run() {
             commands::delete_workflow,
             commands::save_agent,
             commands::delete_agent,
+            commands::import_agents,
+            commands::unlink_agent,
+            commands::import_workflows,
+            commands::unlink_workflow,
+            commands::list_skills,
+            commands::import_skills,
+            commands::remove_skill,
+            commands::list_commands,
+            commands::import_commands,
+            commands::remove_command,
             commands::share_agent,
             commands::stop_agents_for_update,
             commands::run_now,
