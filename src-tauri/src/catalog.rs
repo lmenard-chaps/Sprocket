@@ -519,6 +519,41 @@ mod tests {
         serde_json::from_value(yaml).unwrap()
     }
 
+    /// The examples folder is a download of every release: all of it must import into an empty Sprocket, in the order
+    /// its README gives, with nothing missing.
+    #[test]
+    fn every_example_imports_into_an_empty_sprocket() {
+        use crate::skill::{self, Kind};
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("examples");
+        let d = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(&d.path().join("workflows"));
+        std::fs::create_dir_all(&dirs.workflows).unwrap();
+        std::fs::create_dir_all(&dirs.agents).unwrap();
+        let count = |folder: &str| std::fs::read_dir(examples.join(folder)).unwrap().count();
+
+        let agents = import_agents(&dirs, &[examples.join("agents")]).unwrap();
+        assert!(agents.problems.is_empty(), "{:?}", agents.problems);
+        assert_eq!(agents.agents.len(), count("agents"));
+
+        let skills = skill::import(Kind::Skill, &Kind::Skill.dir_next_to(&dirs.workflows), &[examples.join("skills")]).unwrap();
+        let commands = skill::import(Kind::Command, &Kind::Command.dir_next_to(&dirs.workflows), &[examples.join("commands")]).unwrap();
+        assert!(skills.problems.is_empty() && commands.problems.is_empty(), "{:?} {:?}", skills.problems, commands.problems);
+        assert_eq!((skills.added.len(), commands.added.len()), (count("skills"), count("commands")));
+
+        let workflows = import_workflows(&dirs, &[examples.join("workflows")]).unwrap();
+        assert!(workflows.problems.is_empty(), "{:?}", workflows.problems);
+        assert_eq!(workflows.workflows.len(), count("workflows"));
+        let list = workflow::load_all(&dirs.workflows).unwrap();
+        assert!(list.problems.is_empty() && list.broken.is_empty(), "{:?}", list.problems);
+        // Every skill and command a step lists is one of the examples
+        for w in &list.workflows {
+            for step in w.all_steps() {
+                assert!(step.skills.iter().all(|s| skills.added.contains(s)), "{}: {:?}", w.id, step.skills);
+                assert!(step.commands.iter().all(|c| commands.added.contains(c)), "{}: {:?}", w.id, step.commands);
+            }
+        }
+    }
+
     #[test]
     fn imports_agent_files_and_folders() {
         let (d, dirs) = dirs();
@@ -793,7 +828,7 @@ mod tests {
     fn moves_a_workflows_own_agent_to_the_shared_ones() {
         let (_d, dirs) = dirs();
         // The shared planner example without its description, as the workflow's own agent type
-        let planner: String = include_str!("../fixtures/agents/planner.yaml")
+        let planner: String = include_str!("../../examples/agents/planner.yaml")
             .lines()
             .filter(|l| !l.starts_with("description:"))
             .map(|l| format!("    {l}\n"))

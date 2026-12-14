@@ -1,0 +1,15 @@
+name: Check a change
+description: An example of a step with a skill and a command. Summarizes the branch's changes, then reviews them with a checklist. Changes nothing. Needs the review-checklist skill and the summarize-change command from the examples.
+steps:
+- id: summary
+  agent: code-reviewer
+  model: haiku
+  commands: [summarize-change]
+  instructions: |
+    Run the summarize-change command on this branch. Change no file.
+- id: review
+  agent: code-reviewer
+  skills: [review-checklist]
+  input: steps.summary.output
+  instructions: |
+    Review the changes of this branch against the main branch, following the review-checklist skill. The input is a summary of the change. Change no file.

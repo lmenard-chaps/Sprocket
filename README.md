@@ -32,15 +32,18 @@ Website: <https://lmenard-chaps.github.io/Sprocket/> · Windows only for now.
 1. Install [Claude Code](https://claude.com/claude-code) and sign in (`claude --version` should work).
 2. Download the **Sprocket_<version>_x64-setup.exe** installer from the [latest release](https://github.com/lmenard-chaps/Sprocket/releases/latest) and run it.
 3. Open Sprocket. It keeps running in the tray when you close the window.
+4. Sprocket starts empty. To begin with examples, download **Sprocket-examples.zip** from the same release, unzip it
+   somewhere that stays, and import its folders (its README says how).
 
 Installed apps update themselves: a band under the header offers each new version.
 
 ## How it works
 
 - **Workflows are files.** They live in `%APPDATA%\com.sprocket.app\workflows\*.yaml`, readable and easy to keep in git.
-  Several examples ship in [workflows/](workflows) (fix a bug, build a feature, review a pull request…).
+  Examples to import are in [examples/workflows](examples/workflows) (fix a bug, build a feature, review a pull request…).
 - **Agent types are shared roles.** A planner, a builder, a reviewer: each has a model, tools, instructions and a
-  policy for when it must ask you. They live in [agents/](agents).
+  policy for when it must ask you. They live in `%APPDATA%\com.sprocket.app\agents`, and examples are in
+  [examples/agents](examples/agents).
 - **A run takes one ticket through a workflow.** Steps can be an agent, a condition, a switch, a script, a loop,
   parallel branches, an approval, an action in another tool, or another workflow. Agents can work as a team on one
   step, and can ask each other questions.

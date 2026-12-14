@@ -3,6 +3,7 @@ import { Check } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { api, type AgentDraft, type AgentType, type AppError, type AskPolicy } from '@/lib/api'
+import { guard, useUnsaved } from '@/lib/unsaved'
 
 const ASK: { id: AskPolicy; label: string; help: string }[] = [
   { id: 'never', label: 'Never', help: 'Runs on its own' },
@@ -138,6 +139,7 @@ export function AgentEditor({
   const [draft, setDraft] = useState<AgentDraft>(() => draftOf(agent))
   const [confirmDelete, setConfirmDelete] = useState(false)
   const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(agent))
+  useUnsaved(dirty, "This agent type has changes that aren't saved.")
   const set = <K extends keyof AgentDraft>(key: K, value: AgentDraft[K]) => setDraft((d) => ({ ...d, [key]: value }))
   const reload = () => {
     void queryClient.invalidateQueries({ queryKey: ['agents'] })
@@ -179,7 +181,7 @@ export function AgentEditor({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {dirty && (
-            <button type="button" className="ct-btn" onClick={() => (save.reset(), setDraft(draftOf(agent)))}>
+            <button type="button" className="ct-btn" onClick={() => guard(() => (save.reset(), setDraft(draftOf(agent))))}>
               Discard
             </button>
           )}

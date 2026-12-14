@@ -10,7 +10,9 @@ import { UpdateNotice } from '@/features/update/UpdateNotice'
 import { useRuns, useRunsLive } from '@/features/runs/useRuns'
 import { WorkflowsView } from '@/features/workflows/WorkflowsView'
 import { useDialogs } from '@/lib/dialogs'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { useNav, type ViewId } from '@/lib/nav'
+import { unsavedWhat, useUnsavedStore } from '@/lib/unsaved'
 import { useProposals } from '@/lib/queries'
 
 const VIEWS: Record<ViewId, () => React.JSX.Element | null> = {
@@ -26,6 +28,7 @@ export default function App() {
   useShortcuts()
   const { settings, palette, closeSettings } = useDialogs()
   const view = useNav((s) => s.view)
+  const unsaved = useUnsavedStore()
   const View = VIEWS[view]
   // What waits on a person: gates and tool asks in runs, and proposals for agent types
   const proposals = (useProposals().data ?? []).filter((p) => p.state === 'pending').length
@@ -46,6 +49,11 @@ export default function App() {
       </main>
       {settings && <SettingsDialog initial={settings} onClose={closeSettings} />}
       {palette && <CommandPalette />}
+      {unsaved.pending.length > 0 && (
+        <ConfirmDialog title="Discard your changes?" confirm="Discard changes" danger onConfirm={unsaved.drop} onCancel={unsaved.stay}>
+          <p>{unsavedWhat(unsaved.flags) ?? "Changes aren't saved."}</p>
+        </ConfirmDialog>
+      )}
     </div>
   )
 }

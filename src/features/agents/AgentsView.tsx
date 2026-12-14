@@ -12,6 +12,8 @@ import { useWorkflows } from '@/features/workflows/useWorkflows'
 import { api, type AgentType, type AppError, type ImportedAgents } from '@/lib/api'
 import { workLabel } from '@/lib/format'
 import { useNav } from '@/lib/nav'
+import { guard } from '@/lib/unsaved'
+import { cn } from '@/lib/utils'
 import { useAgentSignals, useMcpServers, useProposals } from '@/lib/queries'
 import { agentOf, allSteps } from '@/lib/steps'
 import { AgentEditor } from './AgentEditor'
@@ -22,6 +24,14 @@ import { SignalCount, SignalList } from './SignalList'
 import { SkillsSection } from './SkillsSection'
 import { useAgentSelection } from './useAgentSelection'
 import { useAgents } from './useAgents'
+
+/** What the Agents screen lists, one at a time: the agent types, and the skills and commands their steps can be given */
+const TABS = [
+  ['agents', 'Agents'],
+  ['skills', 'Skills'],
+  ['commands', 'Commands'],
+] as const
+type Tab = (typeof TABS)[number][0]
 
 const NEW_AGENT = { description: null, model: 'claude-sonnet-5-5', ask: 'before-writes' as const, tools: [], mcp: [], instructions: null, board: true, colleagues: true, allowBash: [], limits: {} }
 
@@ -43,6 +53,7 @@ export function AgentsView() {
   const open = useAgentSelection((s) => s.open)
   const close = useAgentSelection((s) => s.close)
   const [newName, setNewName] = useState<string | null>(null)
+  const [tab, setTab] = useState<Tab>('agents')
   const current = shared.find((a) => `shared/${a.id}` === selected) ?? (selected ? undefined : shared[0])
   const currentLocal = local.find((l) => `local/${l.workflow.id}/${l.agent.id}` === selected)
 
@@ -108,7 +119,8 @@ export function AgentsView() {
   }
   const usedCount = (id: string) => workflows.filter((w) => allSteps(w.steps).some((s) => s.agent === id || !!s.team?.members.includes(id))).length
   const busyCount = shared.filter((a) => stateOf(a.id).state !== 'pending').length
-  const isOpen = open && !!shown
+  // Skills and commands take the whole width: an agent type stays open behind them, and is back with its tab
+  const isOpen = tab === 'agents' && open && !!shown
   const closeButton = (
     <button
       type="button"
@@ -123,9 +135,31 @@ export function AgentsView() {
 
   const list = (
     <section
-      aria-label="Agent types"
+      aria-label="Agent types, skills and commands"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto rounded-[22px] bg-[var(--panel)] p-3.5"
     >
+      <div role="tablist" aria-label="Agents sections" className="mx-1 mb-1.5 flex flex-none gap-0.5 self-start rounded-[14px] bg-[var(--raise)] p-1">
+        {TABS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`agents-tab-${id}`}
+            aria-selected={tab === id}
+            onClick={() => id !== tab && guard(() => setTab(id))}
+            className={cn(
+              'h-9 rounded-[10px] px-3.5 text-[13px] font-semibold transition-colors',
+              tab === id ? 'bg-[var(--panel)] text-[var(--fg)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]' : 'text-[var(--mfg)] hover:text-[var(--fg)]',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'skills' && <SkillsSection kind="skill" />}
+      {tab === 'commands' && <SkillsSection kind="command" />}
+      {tab === 'agents' && (
+        <>
       <div className="flex flex-wrap items-center gap-2 px-2 pt-1.5 pb-2.5">
         <h1 className="text-base font-semibold">Agents</h1>
         <span className="min-w-0 flex-1 truncate text-xs text-[var(--mfg)]">
@@ -254,8 +288,8 @@ export function AgentsView() {
         </>
       )}
       {!shared.length && !local.length && agents.data && <p className="px-2 text-[13px] text-[var(--mfg)]">No agent type yet: import Claude Code agents (a .claude/agents folder), or create one with New.</p>}
-      <SkillsSection kind="skill" />
-      <SkillsSection kind="command" />
+        </>
+      )}
     </section>
   )
 

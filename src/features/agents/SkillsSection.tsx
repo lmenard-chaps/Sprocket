@@ -1,9 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { X } from 'lucide-react'
+import { useState } from 'react'
 import { ImportMenu } from '@/components/ImportMenu'
 import { api, type AppError, type ImportedEntries } from '@/lib/api'
+import { guard } from '@/lib/unsaved'
 import { useCommands, useSkills } from '@/lib/queries'
+import { LibraryEditor } from './LibraryEditor'
 
 /** What each kind is, in its own words */
 const KINDS = {
@@ -14,6 +17,7 @@ const KINDS = {
     useList: useSkills,
     importer: api.importSkills,
     remove: api.removeSkill,
+    what: 'given to agent steps',
     empty: 'No skill yet. Import Claude Code skills to give them to agent steps.',
     keeps: 'its folder stays',
   },
@@ -24,12 +28,16 @@ const KINDS = {
     useList: useCommands,
     importer: api.importCommands,
     remove: api.removeCommand,
+    what: 'given to agent steps',
     empty: 'No command yet. Import Claude Code commands to give them to agent steps.',
     keeps: 'its file stays',
   },
 } as const
 
-/** The skills or commands steps can be given: Claude Code skill folders or command files Sprocket points to, read as they are now. */
+/**
+ * The skills or commands steps can be given: Claude Code skill folders or command files Sprocket points to, read as
+ * they are now. One opens beside the list, to edit its text.
+ */
 export function SkillsSection({ kind }: { kind: keyof typeof KINDS }) {
   const k = KINDS[kind]
   const queryClient = useQueryClient()
@@ -50,12 +58,18 @@ export function SkillsSection({ kind }: { kind: keyof typeof KINDS }) {
   })
   const remove = useMutation<void, AppError, string>({ mutationFn: (id) => k.remove(id), onSuccess: reload })
   const items = list.data?.items ?? []
+  const [openId, setOpenId] = useState<string | null>(null)
+  const opened = items.find((s) => s.id === openId)
   const error = (importer.error ?? remove.error ?? (list.error as AppError | null))?.message
 
   return (
-    <section aria-label={k.title} className="mt-3 flex flex-col gap-1">
-      <div className="flex items-center gap-2.5 px-2 pb-1">
-        <span className="flex-1 text-xs font-semibold text-[var(--mfg)]">{k.title}</span>
+    <section role="tabpanel" aria-label={k.title} className={opened ? 'flex min-h-0 flex-1 gap-3' : 'flex flex-col'}>
+      <div className={opened ? 'flex w-[clamp(240px,30%,340px)] flex-none flex-col gap-1 overflow-y-auto' : 'flex min-w-0 flex-1 flex-col gap-1'}>
+      <div className="flex items-center gap-2.5 px-2 pt-1.5 pb-2.5">
+        <h1 className="text-base font-semibold">{k.title}</h1>
+        <span className="min-w-0 flex-1 truncate text-xs text-[var(--mfg)]">
+          {list.data ? `${items.length} ${k.noun}${items.length === 1 ? '' : 's'} · ${k.what}` : ''}
+        </span>
         <ImportMenu
           busy={importer.isPending}
           filesHelp={kind === 'skill' ? "One skill's folder (it has a SKILL.md), or several" : "Command files (.md), named after their file"}
@@ -84,13 +98,21 @@ export function SkillsSection({ kind }: { kind: keyof typeof KINDS }) {
         </div>
       )}
       {items.map((s) => (
-        <div key={s.id} className="ct-row min-h-[52px] cursor-default">
-          <span className="flex min-w-0 flex-1 flex-col gap-px">
-            <span className="truncate font-semibold ct-mono">{s.id}</span>
-            <span className="truncate text-xs text-[var(--mfg)]" title={`${s.description ?? ''}\n${s.source}`}>
-              {s.description ?? s.source}
+        <div key={s.id} className="flex items-center gap-1">
+          <button
+            type="button"
+            className="ct-row min-h-[52px] min-w-0 flex-1"
+            aria-current={s.id === opened?.id ? 'true' : undefined}
+            title={`Edit the ${k.noun} ${s.id}`}
+            onClick={() => s.id !== openId && guard(() => setOpenId(s.id))}
+          >
+            <span className="flex min-w-0 flex-1 flex-col gap-px text-left">
+              <span className="truncate font-semibold ct-mono">{s.id}</span>
+              <span className="truncate text-xs text-[var(--mfg)]" title={`${s.description ?? ''}\n${s.source}`}>
+                {s.description ?? s.source}
+              </span>
             </span>
-          </span>
+          </button>
           <button
             type="button"
             className="flex size-8 flex-none items-center justify-center rounded-lg text-[var(--mfg)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
@@ -109,6 +131,8 @@ export function SkillsSection({ kind }: { kind: keyof typeof KINDS }) {
         </p>
       ))}
       {list.data && !items.length && !list.data.problems.length && <p className="px-2 text-[13px] text-[var(--mfg)]">{k.empty}</p>}
+      </div>
+      {opened && <LibraryEditor key={opened.id} kind={kind} entry={opened} onClose={() => guard(() => setOpenId(null))} />}
     </section>
   )
 }

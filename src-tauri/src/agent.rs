@@ -11,22 +11,22 @@ use serde::{Deserialize, Serialize};
 /// and they come from New or Import.
 #[cfg(test)]
 const EXAMPLES: [(&str, &str); 12] = [
-    ("planner.yaml", include_str!("../fixtures/agents/planner.yaml")),
-    ("builder.yaml", include_str!("../fixtures/agents/builder.yaml")),
-    ("notifier.yaml", include_str!("../fixtures/agents/notifier.yaml")),
+    ("planner.yaml", include_str!("../../examples/agents/planner.yaml")),
+    ("builder.yaml", include_str!("../../examples/agents/builder.yaml")),
+    ("notifier.yaml", include_str!("../../examples/agents/notifier.yaml")),
     // Development
-    ("fixer.yaml", include_str!("../fixtures/agents/fixer.yaml")),
+    ("fixer.yaml", include_str!("../../examples/agents/fixer.yaml")),
     // Review
-    ("code-reviewer.yaml", include_str!("../fixtures/agents/code-reviewer.yaml")),
-    ("security-reviewer.yaml", include_str!("../fixtures/agents/security-reviewer.yaml")),
-    ("pr-reviewer.yaml", include_str!("../fixtures/agents/pr-reviewer.yaml")),
-    ("summarizer.yaml", include_str!("../fixtures/agents/summarizer.yaml")),
+    ("code-reviewer.yaml", include_str!("../../examples/agents/code-reviewer.yaml")),
+    ("security-reviewer.yaml", include_str!("../../examples/agents/security-reviewer.yaml")),
+    ("pr-reviewer.yaml", include_str!("../../examples/agents/pr-reviewer.yaml")),
+    ("summarizer.yaml", include_str!("../../examples/agents/summarizer.yaml")),
     // Design
-    ("ui-designer.yaml", include_str!("../fixtures/agents/ui-designer.yaml")),
-    ("researcher.yaml", include_str!("../fixtures/agents/researcher.yaml")),
+    ("ui-designer.yaml", include_str!("../../examples/agents/ui-designer.yaml")),
+    ("researcher.yaml", include_str!("../../examples/agents/researcher.yaml")),
     // Ops: one that only reads (it investigates, and plans a task), one that carries out an approved plan
-    ("ops-investigator.yaml", include_str!("../fixtures/agents/ops-investigator.yaml")),
-    ("ops-runner.yaml", include_str!("../fixtures/agents/ops-runner.yaml")),
+    ("ops-investigator.yaml", include_str!("../../examples/agents/ops-investigator.yaml")),
+    ("ops-runner.yaml", include_str!("../../examples/agents/ops-runner.yaml")),
 ];
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
