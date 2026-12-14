@@ -137,7 +137,7 @@ fn start(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         api: Mutex::new(None),
         calls: Mutex::new(VecDeque::new()),
     });
-    // Makes the folder with the example in it on first start
+    // Makes the folders on first start; they start empty
     let _ = workflow::load_all(&ctx.workflows_dir);
     app.manage(ctx.clone());
 
@@ -285,6 +285,8 @@ pub fn run() {
             commands::list_commands,
             commands::import_commands,
             commands::remove_command,
+            commands::read_library_text,
+            commands::save_library_text,
             commands::share_agent,
             commands::stop_agents_for_update,
             commands::run_now,

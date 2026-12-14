@@ -286,6 +286,15 @@ export interface Library {
   problems: WorkflowProblem[]
 }
 
+/** A skill's SKILL.md or a command's file, to edit */
+export interface LibraryText {
+  /** The file the text is in */
+  path: string
+  text: string
+  /** A skill's other files, by their path in its folder */
+  others: string[]
+}
+
 /** What an import of skills or commands added (their names), and what it left out, with why */
 export interface ImportedEntries {
   added: string[]
@@ -687,6 +696,10 @@ export const api = {
   importCommands: (paths: string[]) => call<ImportedEntries>('import_commands', { paths }),
   /** Forgets a command; its file stays */
   removeCommand: (id: string) => call<void>('remove_command', { id }),
+  /** A skill's or a command's text, as its file has it now */
+  libraryText: (kind: 'skill' | 'command', id: string) => call<LibraryText>('read_library_text', { kind, id }),
+  /** Writes it to its file; `was` is the text the edit started from, so a file changed elsewhere is left alone */
+  saveLibraryText: (kind: 'skill' | 'command', id: string, text: string, was: string) => call<LibraryText>('save_library_text', { kind, id, text, was }),
   /** Stops a workflow from following its file */
   unlinkWorkflow: (id: string) => call<void>('unlink_workflow', { id }),
   deleteWorkflow: (id: string) => call<void>('delete_workflow', { id }),

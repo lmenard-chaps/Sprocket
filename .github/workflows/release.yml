@@ -220,13 +220,20 @@ jobs:
           releaseDraft: false
           prerelease: false
 
+      # Sprocket starts empty: the examples (agent types, workflows, a skill, a command) are a download beside the installer
+      - name: Add the examples to the release
+        shell: bash
+        run: |
+          7z a -tzip "$RUNNER_TEMP/Sprocket-examples.zip" ./examples/* > /dev/null
+          gh release upload "v$VERSION" "$RUNNER_TEMP/Sprocket-examples.zip" --clobber
+
       # The installed apps update from latest.json: a release without it, or without a signature, would strand them
       - name: Check the release can be installed and updated
         shell: bash
         run: |
           assets="$(gh release view "v$VERSION" --json assets --jq '.assets[].name')"
           echo "$assets"
-          for pattern in 'setup\.exe$' 'setup\.exe\.sig$' '^latest\.json$'; do
+          for pattern in 'setup\.exe$' 'setup\.exe\.sig$' '^latest\.json$' '^Sprocket-examples\.zip$'; do
             echo "$assets" | grep -Eq "$pattern" || { echo "::error::The release has no asset matching $pattern"; exit 1; }
           done
           # Not into the workspace: tauri-action leaves its own latest.json there
@@ -254,6 +261,9 @@ jobs:
           choose **More info**, then **Run anyway**. Updates inside the app are signed and verified.
 
           Already installed? Sprocket offers this update by itself.
+
+          Sprocket starts empty. **Sprocket-examples.zip** below has example agent types, workflows, a skill and
+          a command to import: unzip it somewhere that stays, then follow its README.
 
           EOF
             # What changed: the changesets of this version, gathered in CHANGELOG.md by the version job

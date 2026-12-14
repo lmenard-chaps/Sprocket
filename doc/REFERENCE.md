@@ -172,11 +172,11 @@ Everything Sprocket does, in detail. The short version is in the [README](../REA
   reports; one that resumes its session keeps what it had reported. A step reports at most 100. Findings come from an
   agent that read the code under review, so treat their text, and a suggested change above all, as untrusted: it is
   never applied by itself. The *Review a pull request* example runs the code and security reviewers side by side on a
-  pull request, then a small `summarizer` sums the review up; copy it and `agents/summarizer.yaml` into an existing
+  pull request, then a small `summarizer` sums the review up; copy it and `agents/summarizer.yaml` from the [examples](../examples) into an existing
   folder to get them.
 - **Fixing on a pull request.** A workflow that is both offered on pull requests and runs what you ask is what
   LeafDiff's *Fix* starts, with a review finding or a reviewer's comment as the request. The
-  [*Fix on a pull request*](../workflows/fix-a-pull-request.yaml) example has its own `pr-fixer` change the checkout's files and
+  [*Fix on a pull request*](../examples/workflows/fix-a-pull-request.yaml) example has its own `pr-fixer` change the checkout's files and
   nothing else (it reads with git unasked, and is told not to commit, push or run the code): LeafDiff shows the change and pushes it when its user says so. On a pull request every change to a file
   waits for your approval in Sprocket, as its code is someone else's, and a shell command that does more than read
   is refused by the rules of `permissions.yaml` (running the checkout's tests too, until you change them). Tracket doesn't list such a
@@ -241,6 +241,10 @@ Everything Sprocket does, in detail. The short version is in the [README](../REA
 - **A step's model.** An agent step can name the model it runs on instead of its agent type's (`model: haiku`, or a
   full id; Model, in the step's inspector): a small one for a summary, a large one for a hard review, with no new
   agent type.
+- **Editing.** On the Agents screen, Skills and Commands have their own tabs. One opens beside the list to edit its
+  text (a skill's SKILL.md, a command's file): Save writes that file, the one Claude Code reads too. A file changed
+  elsewhere since it was opened is left as it is, and a skill keeps its front matter. A skill's other files are
+  listed, and edited in its folder.
 - **Commands** work the same way. Agents › Commands › Import takes command files (`.md`, as in
   `.claude/commands`) or a folder of them; each is named after its file, as in Claude Code (its `name:` is a title,
   and front matter is optional). Sprocket keeps `commands\<name>.yaml` with `source:` the file. An agent step lists

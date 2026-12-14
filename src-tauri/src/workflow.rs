@@ -1,4 +1,4 @@
-//! Workflows are YAML files in `<data dir>/workflows`. See src-tauri/fixtures/workflows/fix-a-bug.yaml for the format.
+//! Workflows are YAML files in `<data dir>/workflows`. See examples/workflows/fix-a-bug.yaml for the format.
 //! Their steps use shared agent types (`<data dir>/agents`) or ones the file defines itself.
 //! A file that can't be read is reported with why, and the others still load.
 
@@ -13,20 +13,20 @@ use crate::expr;
 
 /// The workflows the tests use, written into an empty workflows folder in tests only: the app starts with none.
 #[cfg(test)]
-pub const EXAMPLE: (&str, &str) = ("fix-a-bug.yaml", include_str!("../fixtures/workflows/fix-a-bug.yaml"));
+pub const EXAMPLE: (&str, &str) = ("fix-a-bug.yaml", include_str!("../../examples/workflows/fix-a-bug.yaml"));
 #[cfg(test)]
-pub const ASK_EXAMPLE: (&str, &str) = ("ask-an-agent.yaml", include_str!("../fixtures/workflows/ask-an-agent.yaml"));
+pub const ASK_EXAMPLE: (&str, &str) = ("ask-an-agent.yaml", include_str!("../../examples/workflows/ask-an-agent.yaml"));
 #[cfg(test)]
 const MORE_EXAMPLES: [(&str, &str); 9] = [
-    ("build-a-feature.yaml", include_str!("../fixtures/workflows/build-a-feature.yaml")),
-    ("review-a-change.yaml", include_str!("../fixtures/workflows/review-a-change.yaml")),
-    ("review-a-pull-request.yaml", include_str!("../fixtures/workflows/review-a-pull-request.yaml")),
-    ("fix-a-pull-request.yaml", include_str!("../fixtures/workflows/fix-a-pull-request.yaml")),
-    ("design-a-feature.yaml", include_str!("../fixtures/workflows/design-a-feature.yaml")),
-    ("run-an-ops-task.yaml", include_str!("../fixtures/workflows/run-an-ops-task.yaml")),
-    ("investigate-infrastructure.yaml", include_str!("../fixtures/workflows/investigate-infrastructure.yaml")),
-    ("open-a-pull-request.yaml", include_str!("../fixtures/workflows/open-a-pull-request.yaml")),
-    ("refine-a-ticket.yaml", include_str!("../fixtures/workflows/refine-a-ticket.yaml")),
+    ("build-a-feature.yaml", include_str!("../../examples/workflows/build-a-feature.yaml")),
+    ("review-a-change.yaml", include_str!("../../examples/workflows/review-a-change.yaml")),
+    ("review-a-pull-request.yaml", include_str!("../../examples/workflows/review-a-pull-request.yaml")),
+    ("fix-a-pull-request.yaml", include_str!("../../examples/workflows/fix-a-pull-request.yaml")),
+    ("design-a-feature.yaml", include_str!("../../examples/workflows/design-a-feature.yaml")),
+    ("run-an-ops-task.yaml", include_str!("../../examples/workflows/run-an-ops-task.yaml")),
+    ("investigate-infrastructure.yaml", include_str!("../../examples/workflows/investigate-infrastructure.yaml")),
+    ("open-a-pull-request.yaml", include_str!("../../examples/workflows/open-a-pull-request.yaml")),
+    ("refine-a-ticket.yaml", include_str!("../../examples/workflows/refine-a-ticket.yaml")),
 ];
 
 // ---- The file as written ----

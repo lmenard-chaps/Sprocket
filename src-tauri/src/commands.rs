@@ -291,6 +291,29 @@ pub async fn remove_skill(ctx: State<'_, Arc<Ctx>>, id: String) -> Result<()> {
     crate::skill::remove(crate::skill::Kind::Skill, &library(&ctx, crate::skill::Kind::Skill), &id).map_err(|e| AppError::new("notFound", e))
 }
 
+/// `skill` or `command`, as the app names the two libraries.
+fn library_kind(kind: &str) -> Result<crate::skill::Kind> {
+    match kind {
+        "skill" => Ok(crate::skill::Kind::Skill),
+        "command" => Ok(crate::skill::Kind::Command),
+        _ => Err(AppError::new("invalid", "Not a skill nor a command")),
+    }
+}
+
+/// A skill's SKILL.md or a command's file, to edit.
+#[tauri::command]
+pub async fn read_library_text(ctx: State<'_, Arc<Ctx>>, kind: String, id: String) -> Result<crate::skill::Text> {
+    let kind = library_kind(&kind)?;
+    crate::skill::read_text(kind, &library(&ctx, kind), &id).map_err(|e| AppError::new("notFound", e))
+}
+
+/// Writes a skill's or a command's text to its own file; `was` is the text the edit started from.
+#[tauri::command]
+pub async fn save_library_text(ctx: State<'_, Arc<Ctx>>, kind: String, id: String, text: String, was: String) -> Result<crate::skill::Text> {
+    let kind = library_kind(&kind)?;
+    crate::skill::save_text(kind, &library(&ctx, kind), &id, &text, &was).map_err(|e| AppError::new("invalid", e))
+}
+
 /// The commands steps can be given, read from their files, and the ones that can't be read.
 #[tauri::command]
 pub async fn list_commands(ctx: State<'_, Arc<Ctx>>) -> Result<crate::skill::Library> {

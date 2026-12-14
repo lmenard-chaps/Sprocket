@@ -223,6 +223,90 @@ pub fn remove(kind: Kind, dir: &Path, id: &str) -> Result<(), String> {
     std::fs::remove_file(dir.join(format!("{id}.yaml"))).map_err(|_| format!("No such {}", kind.noun()))
 }
 
+/// A skill's or a command's text, to edit: its SKILL.md or its `.md` file.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Text {
+    /// The file the text is in
+    pub path: String,
+    /// With `\n` line ends, whatever the file has
+    pub text: String,
+    /// A skill's other files, from its folder: shown, not edited here
+    pub others: Vec<String>,
+}
+
+/// Where a skill's or a command's text is: the SKILL.md or `.md` file its pointer leads to.
+fn md_of(kind: Kind, dir: &Path, id: &str) -> Result<(PathBuf, PathBuf), String> {
+    let noun = kind.noun();
+    if !agent::valid_id(id) {
+        return Err(format!("Not a {noun}'s name"));
+    }
+    let pointer = std::fs::read_to_string(dir.join(format!("{id}.yaml"))).map_err(|_| format!("No such {noun}"))?;
+    let entry: FileEntry = serde_yaml::from_str(&pointer).map_err(|e| format!("Sprocket's file for the {noun} `{id}` can't be read: {e}"))?;
+    let source = PathBuf::from(entry.source);
+    Ok((kind.md(&source), source))
+}
+
+/// The files of a skill's folder beside its SKILL.md, by their path in it: at most `MOST_OTHERS`, three folders deep.
+fn others(folder: &Path) -> Vec<String> {
+    const MOST_OTHERS: usize = 60;
+    fn walk(root: &Path, at: &Path, depth: usize, out: &mut Vec<String>) {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(at).map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default();
+        paths.sort();
+        for p in paths {
+            if out.len() >= MOST_OTHERS {
+                return;
+            }
+            if p.is_dir() {
+                if depth < 3 {
+                    walk(root, &p, depth + 1, out);
+                }
+            } else if let Ok(inside) = p.strip_prefix(root) {
+                let name = inside.to_string_lossy().replace('\\', "/");
+                if !name.eq_ignore_ascii_case("SKILL.md") {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(folder, folder, 0, &mut out);
+    out
+}
+
+/// The text of a skill or a command, as its file has it now.
+pub fn read_text(kind: Kind, dir: &Path, id: &str) -> Result<Text, String> {
+    let (md, source) = md_of(kind, dir, id)?;
+    let text = std::fs::read_to_string(&md).map_err(|e| format!("{} can't be read: {e}", md.display()))?;
+    Ok(Text {
+        path: md.display().to_string(),
+        text: text.replace("\r\n", "\n"),
+        others: if kind == Kind::Skill { others(&source) } else { Vec::new() },
+    })
+}
+
+/// Writes a skill's or a command's text to its file, the one Claude Code reads too. `was` is the text the edit started
+/// from: a file that says something else by now was changed elsewhere, and is left as it is. A skill keeps its front
+/// matter, without which nothing can load it. The file keeps its line ends.
+pub fn save_text(kind: Kind, dir: &Path, id: &str, text: &str, was: &str) -> Result<Text, String> {
+    let (md, _) = md_of(kind, dir, id)?;
+    let now = std::fs::read_to_string(&md).map_err(|e| format!("{} can't be read: {e}", md.display()))?;
+    if now.replace("\r\n", "\n") != was.replace("\r\n", "\n") {
+        return Err(format!("{} changed since you opened it: reload it, then make your change again", md.display()));
+    }
+    let text = text.replace("\r\n", "\n");
+    if kind == Kind::Skill {
+        agent::front_matter(&text).map_err(|e| format!("A skill needs its front matter (name and description). {e}"))?;
+    }
+    let written = if now.contains("\r\n") { text.replace('\n', "\r\n") } else { text };
+    let temp = crate::workflow::temp_beside(&md);
+    std::fs::write(&temp, written).and_then(|()| std::fs::rename(&temp, &md)).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("{} can't be written: {e}", md.display())
+    })?;
+    read_text(kind, dir, id)
+}
+
 /// The skills or commands a step lists, as the agent host gets them; a missing one says which.
 pub fn for_step(kind: Kind, dir: &Path, ids: &[String]) -> Result<Vec<crate::host::protocol::SkillRef>, String> {
     if ids.is_empty() {
@@ -255,6 +339,47 @@ mod tests {
         std::fs::create_dir_all(&f).unwrap();
         std::fs::write(f.join("SKILL.md"), md).unwrap();
         f
+    }
+
+    #[test]
+    fn a_skills_and_a_commands_text_is_read_and_written_to_its_file() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("lib");
+        let folder = skill(d.path(), "pulumi", "---\r\nname: pulumi\r\ndescription: Stacks\r\n---\r\nBody\r\n");
+        std::fs::create_dir_all(folder.join("references")).unwrap();
+        std::fs::write(folder.join("references").join("rules.md"), "x").unwrap();
+        import(Kind::Skill, &dir, std::slice::from_ref(&folder)).unwrap();
+
+        let read = read_text(Kind::Skill, &dir, "pulumi").unwrap();
+        assert_eq!(read.text, "---\nname: pulumi\ndescription: Stacks\n---\nBody\n");
+        assert_eq!(read.others, vec!["references/rules.md"]);
+
+        // Saved to the skill's own file, with the line ends it had
+        let new = read.text.replace("Body", "New body");
+        let saved = save_text(Kind::Skill, &dir, "pulumi", &new, &read.text).unwrap();
+        assert_eq!(saved.text, new);
+        assert_eq!(std::fs::read_to_string(folder.join("SKILL.md")).unwrap(), "---\r\nname: pulumi\r\ndescription: Stacks\r\n---\r\nNew body\r\n");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2, "no temporary file is left");
+
+        // Changed elsewhere since it was opened: left as it is
+        let stale = save_text(Kind::Skill, &dir, "pulumi", "---\nname: pulumi\n---\nMine\n", &read.text).unwrap_err();
+        assert!(stale.contains("changed since you opened it"), "{stale}");
+        // A skill without its front matter can't be loaded: refused
+        let bare = save_text(Kind::Skill, &dir, "pulumi", "No front matter", &new).unwrap_err();
+        assert!(bare.contains("front matter"), "{bare}");
+        assert!(std::fs::read_to_string(folder.join("SKILL.md")).unwrap().contains("New body"));
+
+        // A command is its file, front matter or not
+        let file = d.path().join("ship.md");
+        std::fs::write(&file, "Ship it\n").unwrap();
+        import(Kind::Command, &dir, std::slice::from_ref(&file)).unwrap();
+        let read = read_text(Kind::Command, &dir, "ship").unwrap();
+        assert!(read.others.is_empty());
+        save_text(Kind::Command, &dir, "ship", "Ship it now\n", &read.text).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Ship it now\n");
+
+        assert!(read_text(Kind::Command, &dir, "../ship").is_err());
+        assert!(read_text(Kind::Command, &dir, "missing").is_err());
     }
 
     #[test]
