@@ -1,13 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { useState } from 'react'
 import { X } from 'lucide-react'
+import { ImportMenu } from '@/components/ImportMenu'
 import { PanelGap } from '@/components/PanelGap'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { Bead, Pill } from '@/features/runs/look'
 import { useRuns } from '@/features/runs/useRuns'
 import { useRunSelection } from '@/features/runs/useRunSelection'
 import { useWorkflows } from '@/features/workflows/useWorkflows'
-import { api, type AgentType, type AppError } from '@/lib/api'
+import { api, type AgentType, type AppError, type ImportedAgents } from '@/lib/api'
 import { workLabel } from '@/lib/format'
 import { useNav } from '@/lib/nav'
 import { useAgentSignals, useMcpServers, useProposals } from '@/lib/queries'
@@ -17,6 +19,7 @@ import { AppliedChanges } from './AppliedChanges'
 import { ProposalCard } from './ProposalCard'
 import { ReviewStatus } from './ReviewStatus'
 import { SignalCount, SignalList } from './SignalList'
+import { SkillsSection } from './SkillsSection'
 import { useAgentSelection } from './useAgentSelection'
 import { useAgents } from './useAgents'
 
@@ -52,6 +55,20 @@ export function AgentsView() {
     onSuccess: (a) => {
       setNewName(null)
       setSelected(`shared/${a.id}`)
+      reload()
+    },
+  })
+  const importer = useMutation<ImportedAgents | null, AppError, 'files' | 'folder'>({
+    mutationFn: async (what) => {
+      const picked =
+        what === 'folder'
+          ? await openDialog({ directory: true, title: 'Import the agents in a folder' })
+          : await openDialog({ multiple: true, title: 'Import agents', filters: [{ name: 'Agents', extensions: ['md', 'yaml', 'yml'] }] })
+      const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked]
+      return paths.length ? api.importAgents(paths) : null
+    },
+    onSuccess: (done) => {
+      if (done?.agents.length === 1) setSelected(`shared/${done.agents[0].id}`)
       reload()
     },
   })
@@ -109,15 +126,40 @@ export function AgentsView() {
       aria-label="Agent types"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto rounded-[22px] bg-[var(--panel)] p-3.5"
     >
-      <div className="flex items-center gap-2.5 px-2 pt-1.5 pb-2.5">
+      <div className="flex flex-wrap items-center gap-2 px-2 pt-1.5 pb-2.5">
         <h1 className="text-base font-semibold">Agents</h1>
-        <span className="flex-1 truncate text-xs text-[var(--mfg)]">
+        <span className="min-w-0 flex-1 truncate text-xs text-[var(--mfg)]">
           {shared.length} type{shared.length === 1 ? '' : 's'} · {busyCount} at work
         </span>
-        <button type="button" className="ct-btn ct-btn-sm" onClick={() => setNewName('')}>
+        <ImportMenu
+          busy={importer.isPending}
+          filesHelp="Claude Code agents (.md), followed as they change, or Sprocket's (.yaml)"
+          folderHelp="Every agent file in a folder, such as .claude/agents"
+          onPick={(what) => importer.mutate(what)}
+        />
+        <button type="button" className="ct-btn ct-btn-sm flex-none" onClick={() => setNewName('')}>
           New
         </button>
       </div>
+      {importer.error && <p className="px-2 pb-2 text-xs text-[var(--t-f)]">{importer.error.message}</p>}
+      {importer.data && (
+        <div className="mx-1 mb-2 flex flex-col gap-1 rounded-xl bg-[var(--raise)] p-2.5 text-xs">
+          <span className="flex items-center gap-2">
+            <span className="flex-1">
+              Imported {importer.data.agents.length} agent type{importer.data.agents.length === 1 ? '' : 's'}
+              {importer.data.agents.length > 0 && `: ${importer.data.agents.map((a) => a.id).join(', ')}`}
+            </span>
+            <button type="button" className="text-[var(--mfg)] hover:text-[var(--fg)]" aria-label="Dismiss" onClick={() => importer.reset()}>
+              <X className="size-3.5" />
+            </button>
+          </span>
+          {importer.data.problems.map((p) => (
+            <span key={`${p.file}:${p.message}`} className="text-[var(--t-f)]">
+              {p.file.split(/[\\/]/).at(-1)}: {p.message}
+            </span>
+          ))}
+        </div>
+      )}
       {newName !== null && (
         <form
           className="flex gap-1.5 px-1 pb-2"
@@ -187,7 +229,7 @@ export function AgentsView() {
         </div>
       )}
       {agents.data?.problems.map((p) => (
-        <p key={p.file} className="mx-2 rounded-xl bg-[var(--t-f-bg)] p-2 text-xs text-[var(--t-f)]">
+        <p key={`${p.file}:${p.message}`} className="mx-2 rounded-xl bg-[var(--t-f-bg)] p-2 text-xs text-[var(--t-f)]">
           {p.file.split(/[\\/]/).at(-1)}: {p.message}
         </p>
       ))}
@@ -211,7 +253,9 @@ export function AgentsView() {
           })}
         </>
       )}
-      {!shared.length && !local.length && agents.data && <p className="px-2 text-[13px] text-[var(--mfg)]">No agent type yet: create one with New.</p>}
+      {!shared.length && !local.length && agents.data && <p className="px-2 text-[13px] text-[var(--mfg)]">No agent type yet: import Claude Code agents (a .claude/agents folder), or create one with New.</p>}
+      <SkillsSection kind="skill" />
+      <SkillsSection kind="command" />
     </section>
   )
 
@@ -231,7 +275,10 @@ export function AgentsView() {
               <AgentEditor
                 key={`${current.id}
     ${current.description ?? ''}
-    ${current.instructions ?? ''}`}
+    ${current.instructions ?? ''}
+    ${current.model}
+    ${current.tools.join(',')}
+    ${current.source ?? ''}`}
                 agent={current}
                 mcpServers={mcpServers}
                 usedBy={usedIn.map((w) => w.name)}

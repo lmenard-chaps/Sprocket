@@ -1,4 +1,4 @@
-//! Workflows are YAML files in `<data dir>/workflows`. See workflows/fix-a-bug.yaml for the format.
+//! Workflows are YAML files in `<data dir>/workflows`. See src-tauri/fixtures/workflows/fix-a-bug.yaml for the format.
 //! Their steps use shared agent types (`<data dir>/agents`) or ones the file defines itself.
 //! A file that can't be read is reported with why, and the others still load.
 
@@ -11,21 +11,22 @@ pub use crate::agent::AskPolicy;
 use crate::agent::{self, AgentType, FileAgent, Problem};
 use crate::expr;
 
-/// The example copied into an empty workflows folder.
-pub const EXAMPLE: (&str, &str) = ("fix-a-bug.yaml", include_str!("../../workflows/fix-a-bug.yaml"));
-/// The workflow Tracket's "Ask an agent" uses, also written into an empty folder.
-pub const ASK_EXAMPLE: (&str, &str) = ("ask-an-agent.yaml", include_str!("../../workflows/ask-an-agent.yaml"));
-/// More examples for an empty folder, built on the shared example agents.
+/// The workflows the tests use, written into an empty workflows folder in tests only: the app starts with none.
+#[cfg(test)]
+pub const EXAMPLE: (&str, &str) = ("fix-a-bug.yaml", include_str!("../fixtures/workflows/fix-a-bug.yaml"));
+#[cfg(test)]
+pub const ASK_EXAMPLE: (&str, &str) = ("ask-an-agent.yaml", include_str!("../fixtures/workflows/ask-an-agent.yaml"));
+#[cfg(test)]
 const MORE_EXAMPLES: [(&str, &str); 9] = [
-    ("build-a-feature.yaml", include_str!("../../workflows/build-a-feature.yaml")),
-    ("review-a-change.yaml", include_str!("../../workflows/review-a-change.yaml")),
-    ("review-a-pull-request.yaml", include_str!("../../workflows/review-a-pull-request.yaml")),
-    ("fix-a-pull-request.yaml", include_str!("../../workflows/fix-a-pull-request.yaml")),
-    ("design-a-feature.yaml", include_str!("../../workflows/design-a-feature.yaml")),
-    ("run-an-ops-task.yaml", include_str!("../../workflows/run-an-ops-task.yaml")),
-    ("investigate-infrastructure.yaml", include_str!("../../workflows/investigate-infrastructure.yaml")),
-    ("open-a-pull-request.yaml", include_str!("../../workflows/open-a-pull-request.yaml")),
-    ("refine-a-ticket.yaml", include_str!("../../workflows/refine-a-ticket.yaml")),
+    ("build-a-feature.yaml", include_str!("../fixtures/workflows/build-a-feature.yaml")),
+    ("review-a-change.yaml", include_str!("../fixtures/workflows/review-a-change.yaml")),
+    ("review-a-pull-request.yaml", include_str!("../fixtures/workflows/review-a-pull-request.yaml")),
+    ("fix-a-pull-request.yaml", include_str!("../fixtures/workflows/fix-a-pull-request.yaml")),
+    ("design-a-feature.yaml", include_str!("../fixtures/workflows/design-a-feature.yaml")),
+    ("run-an-ops-task.yaml", include_str!("../fixtures/workflows/run-an-ops-task.yaml")),
+    ("investigate-infrastructure.yaml", include_str!("../fixtures/workflows/investigate-infrastructure.yaml")),
+    ("open-a-pull-request.yaml", include_str!("../fixtures/workflows/open-a-pull-request.yaml")),
+    ("refine-a-ticket.yaml", include_str!("../fixtures/workflows/refine-a-ticket.yaml")),
 ];
 
 // ---- The file as written ----
@@ -69,6 +70,10 @@ pub struct FileWorkflow {
     /// What else starts it, besides Tracket and Run now in Sprocket
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<Trigger>,
+    /// The workflow file it was imported from, which it follows: each time the workflows load, what that file says
+    /// replaces this one, but for where nodes were placed and which triggers are turned off, which are Sprocket's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// After another workflow's run: which ends start this one.
@@ -335,6 +340,15 @@ pub struct FileStep {
     /// An agent step that reports each problem it finds with `report_finding` (a review)
     #[serde(default, skip_serializing_if = "is_no")]
     pub findings: bool,
+    /// Skills an agent step is given, by their name in Sprocket (`<data dir>/skills`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    /// Commands an agent step is given, by their name in Sprocket (`<data dir>/commands`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    /// The model this agent step runs on instead of its agent type's: a full id, or `opus`, `sonnet`, `haiku`, `fable`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_reject: Option<String>,
 }
@@ -504,6 +518,15 @@ pub struct Step {
     /// An agent step that reports each problem it finds with `report_finding`
     #[serde(default)]
     pub findings: bool,
+    /// Skills an agent step is given, by their name in Sprocket
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// Commands an agent step is given, by their name in Sprocket
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// The model this agent step runs on instead of its agent type's
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub action: Option<Action>,
     #[serde(default, rename = "if")]
@@ -587,6 +610,9 @@ impl Step {
                     f.output = Some(self.output.iter().map(|o| (o.name.trim().to_string(), o.kind)).collect());
                 }
                 f.findings = self.findings;
+                f.skills = self.skills.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                f.commands = self.commands.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                f.model = text(&self.model);
             }
             StepKind::Approval => {
                 f.approval = Some(FileApproval { summary: text(&self.input) });
@@ -703,6 +729,9 @@ pub struct Workflow {
     /// What else starts it (older runs' snapshots: none)
     #[serde(default)]
     pub triggers: Vec<Trigger>,
+    /// The workflow file it follows; null for one made in Sprocket
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 impl Workflow {
@@ -759,6 +788,37 @@ impl Workflow {
 pub struct WorkflowList {
     pub workflows: Vec<Workflow>,
     pub problems: Vec<Problem>,
+    /// The workflow files that don't load, so they can still be unlinked, opened or deleted; their why is in `problems`
+    pub broken: Vec<BrokenWorkflow>,
+}
+
+/// A workflow file that doesn't load: what can be told of it.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenWorkflow {
+    pub id: String,
+    pub file: String,
+    /// Its `name`, when the file has one
+    pub name: Option<String>,
+    /// The file it follows, when it was imported
+    pub source: Option<String>,
+}
+
+impl BrokenWorkflow {
+    fn of(id: &str, file: &str, text: Option<&str>) -> Self {
+        #[derive(Deserialize)]
+        struct Head {
+            name: Option<String>,
+            source: Option<String>,
+        }
+        let head = text.and_then(|t| serde_yaml::from_str::<Head>(t).ok());
+        Self {
+            id: id.to_string(),
+            file: file.to_string(),
+            name: head.as_ref().and_then(|h| h.name.clone()),
+            source: head.and_then(|h| h.source),
+        }
+    }
 }
 
 /// An `input` or approval `summary` is a template; a bare `steps.plan.output` reads as `{{ steps.plan.output }}`.
@@ -915,6 +975,9 @@ impl Checker<'_> {
             ("input", s.input.is_some() && !matches!(kind, StepKind::Agent | StepKind::Launch | StepKind::Script)),
             ("output", s.output.is_some() && kind != StepKind::Agent),
             ("findings", s.findings && kind != StepKind::Agent),
+            ("skills", !s.skills.is_empty() && kind != StepKind::Agent),
+            ("commands", !s.commands.is_empty() && kind != StepKind::Agent),
+            ("model", s.model.is_some() && kind != StepKind::Agent),
             ("onReject", s.on_reject.is_some() && kind != StepKind::Approval),
             ("then", s.then.is_some() && kind != StepKind::Condition),
             ("else", s.otherwise.is_some() && kind != StepKind::Condition),
@@ -942,6 +1005,9 @@ impl Checker<'_> {
             on_reject: s.on_reject.clone(),
             output: Vec::new(),
             findings: s.findings,
+            skills: s.skills.clone(),
+            commands: s.commands.clone(),
+            model: s.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_string),
             action: None,
             condition: s.condition.clone(),
             then: Vec::new(),
@@ -1248,7 +1314,64 @@ pub fn resolve(id: &str, file: &str, w: FileWorkflow, shared: &BTreeMap<String, 
         triggers,
         layout: w.layout.into_iter().filter(|(k, _)| k == "$trigger" || k == "$end" || checker_seen(&steps, k)).collect(),
         steps,
+        source: w.source,
     })
+}
+
+/// A name for a file written beside `path` before it is moved over it: none other in this process has it.
+pub fn temp_beside(path: &Path) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    path.with_extension(format!("yaml.{}.{n}.tmp", std::process::id()))
+}
+
+/// What a workflow that follows `source` becomes: that file, with this one's layout. A trigger still the same at the
+/// same place is off when it is off here or in the file. None when nothing changes.
+pub fn followed(current: &FileWorkflow, source: &str, text: &str) -> Result<Option<FileWorkflow>, String> {
+    let mut next: FileWorkflow = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
+    next.source = Some(source.to_string());
+    next.layout = current.layout.clone();
+    for (i, t) in next.triggers.iter_mut().enumerate() {
+        if let Some(now) = current.triggers.get(i) {
+            if (Trigger { off: t.off, ..now.clone() }) == *t {
+                t.off = now.off || t.off;
+            }
+        }
+    }
+    next.version = current.version;
+    let same = serde_yaml::to_string(&next).ok() == serde_yaml::to_string(current).ok();
+    next.version = current.version.max(1) + 1;
+    Ok((!same).then_some(next))
+}
+
+/// The text of a workflow file, brought up to date with the file it follows (written again when that changed). A
+/// source that can't be read, or that isn't a workflow that works when this one does (an edit half done), leaves it
+/// as it was last read, with why.
+fn follow_source(path: &Path, text: &str, shared: &BTreeMap<String, AgentType>) -> Result<String, (String, String)> {
+    let Ok(current) = serde_yaml::from_str::<FileWorkflow>(text) else { return Ok(text.to_string()) };
+    let Some(source) = current.source.clone() else { return Ok(text.to_string()) };
+    let kept = |why: String| Err((text.to_string(), why));
+    let source_text = match std::fs::read_to_string(&source) {
+        Ok(t) => t,
+        Err(e) => return kept(format!("Its source {source} can't be read ({e}): as last read")),
+    };
+    let next = match followed(&current, &source, &source_text) {
+        Ok(Some(next)) => next,
+        Ok(None) => return Ok(text.to_string()),
+        Err(e) => return kept(format!("Its source {source} isn't a workflow ({e}): as last read")),
+    };
+    let new_text = serde_yaml::to_string(&next).map_err(|e| (text.to_string(), e.to_string()))?;
+    let id = path.file_stem().unwrap_or_default().to_string_lossy();
+    if let Err(e) = parse(&id, "", &new_text, shared) {
+        if parse(&id, "", text, shared).is_ok() {
+            return kept(format!("Its source {source} doesn't work ({e}): as last read"));
+        }
+    }
+    let temp = temp_beside(path);
+    match std::fs::write(&temp, &new_text).and_then(|()| std::fs::rename(&temp, path)) {
+        Ok(()) => Ok(new_text),
+        Err(e) => Err((new_text, format!("Its source {source} changed, and its file can't be written again: {e}"))),
+    }
 }
 
 pub fn parse(id: &str, file: &str, text: &str, shared: &BTreeMap<String, AgentType>) -> Result<Workflow, String> {
@@ -1266,15 +1389,13 @@ pub fn files(dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
     Ok(paths)
 }
 
-/// Reads every workflow in `dir`, with the shared agent types next to it. The folders are made, with the
-/// examples in them, when missing.
+/// Reads every workflow in `dir`, with the shared agent types next to it. The folders are made when missing.
 pub fn load_all(dir: &Path) -> std::io::Result<WorkflowList> {
     let shared = agent::load_all(&agent::dir_next_to(dir))?.by_id();
     if !dir.exists() {
         std::fs::create_dir_all(dir)?;
-        std::fs::write(dir.join(EXAMPLE.0), EXAMPLE.1)?;
-        std::fs::write(dir.join(ASK_EXAMPLE.0), ASK_EXAMPLE.1)?;
-        for (name, text) in MORE_EXAMPLES {
+        #[cfg(test)]
+        for (name, text) in [EXAMPLE, ASK_EXAMPLE].into_iter().chain(MORE_EXAMPLES) {
             std::fs::write(dir.join(name), text)?;
         }
     }
@@ -1282,12 +1403,25 @@ pub fn load_all(dir: &Path) -> std::io::Result<WorkflowList> {
     for path in files(dir)? {
         let file = path.display().to_string();
         let id = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-        let parsed = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| parse(&id, &file, &text, &shared));
+        let mut read = None;
+        let parsed = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| {
+            let text = match follow_source(&path, &text, &shared) {
+                Ok(text) => text,
+                Err((text, message)) => {
+                    list.problems.push(Problem { file: file.clone(), message });
+                    text
+                }
+            };
+            let parsed = parse(&id, &file, &text, &shared);
+            read = Some(text);
+            parsed
+        });
         match parsed {
             Ok(w) => list.workflows.push(w),
-            Err(message) => list.problems.push(Problem { file, message }),
+            Err(message) => {
+                list.broken.push(BrokenWorkflow::of(&id, &file, read.as_deref()));
+                list.problems.push(Problem { file, message })
+            }
         }
     }
     Ok(list)
@@ -1455,6 +1589,7 @@ steps:
             colleagues: None,
             team_limits: None,
             triggers: Vec::new(),
+            source: None,
         };
         let again = parse("t", "t.yaml", &serde_yaml::to_string(&file).unwrap(), &shared()).unwrap();
         assert_eq!(serde_json::to_value(&again.steps).unwrap(), serde_json::to_value(&w.steps).unwrap());
@@ -1644,6 +1779,7 @@ board: false").contains("board"));
             colleagues: None,
             team_limits: None,
             triggers: w.triggers.clone(),
+            source: None,
         };
         assert_eq!(parse("t", "t.yaml", &serde_yaml::to_string(&file).unwrap(), &shared()).unwrap().triggers, w.triggers);
 

@@ -39,10 +39,20 @@ export interface AgentType {
   colleagues: boolean
   /** Shell commands it runs without asking (`git diff *`); the editor keeps them as they are */
   allowBash: string[]
+  /** For an agent that follows a file: Sprocket's own settings that the file names (`ask`, `mcp`, `board`, ...) */
+  sourceOwns?: string[]
   /** A shared agent type (agents/<id>.yaml), or one defined in a workflow file */
   shared: boolean
   /** When each of its sessions stops; each left out: Claude Code's own limit */
   limits: AgentLimits
+  /** The Claude Code agent file (.md) it follows: its description, tools, instructions and model come from there */
+  source?: string | null
+}
+
+/** What an import added, and the files it left out with why */
+export interface ImportedAgents {
+  agents: AgentType[]
+  problems: WorkflowProblem[]
 }
 
 export interface AgentLimits {
@@ -135,6 +145,12 @@ export interface WorkflowStep {
   output: { name: string; type: OutputType }[]
   /** An agent step that reports each problem it finds with report_finding (a review) */
   findings?: boolean
+  /** Skills an agent step is given, by their name in Sprocket */
+  skills?: string[]
+  /** Commands an agent step is given, by their name in Sprocket */
+  commands?: string[]
+  /** The model this agent step runs on instead of its agent type's */
+  model?: string | null
   action: StepAction | null
   if: string | null
   then: WorkflowStep[]
@@ -251,6 +267,35 @@ export interface Workflow {
   file: string
   agents: AgentType[]
   steps: WorkflowStep[]
+  /** The workflow file it follows: everything but where nodes are placed and which triggers are off comes from there */
+  source?: string | null
+}
+
+/** A skill (a Claude Code skill folder) or a command (a .claude/commands file) steps can be given, read as it is now */
+export interface LibraryEntry {
+  id: string
+  description: string | null
+  /** Its folder (a skill) or file (a command) */
+  source: string
+  /** Sprocket's file for it */
+  file: string
+}
+
+export interface Library {
+  items: LibraryEntry[]
+  problems: WorkflowProblem[]
+}
+
+/** What an import of skills or commands added (their names), and what it left out, with why */
+export interface ImportedEntries {
+  added: string[]
+  problems: WorkflowProblem[]
+}
+
+/** What an import of workflows added (their ids), and the files it left out or that need something, with why */
+export interface ImportedWorkflows {
+  workflows: string[]
+  problems: WorkflowProblem[]
 }
 
 /** A workflow file that couldn't be read, with why. */
@@ -262,6 +307,18 @@ export interface WorkflowProblem {
 export interface WorkflowList {
   workflows: Workflow[]
   problems: WorkflowProblem[]
+  /** The workflow files that don't load, so they can still be unlinked, opened or deleted; their why is in `problems` */
+  broken: BrokenWorkflow[]
+}
+
+/** A workflow file that doesn't load */
+export interface BrokenWorkflow {
+  id: string
+  file: string
+  /** Its name, when the file has one */
+  name: string | null
+  /** The file it follows, when it was imported */
+  source: string | null
 }
 
 export type RunState = 'running' | 'waiting' | 'passed' | 'failed' | 'cancelled' | 'interrupted'
@@ -616,9 +673,29 @@ export const api = {
   agentChanges: (agent: string) => call<AppliedChange[]>('agent_changes', { agent }),
   saveWorkflow: (id: string, draft: WorkflowDraft) => call<Workflow>('save_workflow', { id, draft }),
   createWorkflow: (name: string) => call<Workflow>('create_workflow', { name }),
+  /** Adds workflows that follow workflow files (.yaml), or the ones in folders */
+  importWorkflows: (paths: string[]) => call<ImportedWorkflows>('import_workflows', { paths }),
+  /** The skills steps can be given */
+  skills: () => call<Library>('list_skills'),
+  /** Adds skills: a skill's folder or SKILL.md, or a folder of them (.claude/skills) */
+  importSkills: (paths: string[]) => call<ImportedEntries>('import_skills', { paths }),
+  /** Forgets a skill; its folder stays */
+  removeSkill: (id: string) => call<void>('remove_skill', { id }),
+  /** The commands steps can be given */
+  commands: () => call<Library>('list_commands'),
+  /** Adds commands: a command's .md, or a folder of them (.claude/commands) */
+  importCommands: (paths: string[]) => call<ImportedEntries>('import_commands', { paths }),
+  /** Forgets a command; its file stays */
+  removeCommand: (id: string) => call<void>('remove_command', { id }),
+  /** Stops a workflow from following its file */
+  unlinkWorkflow: (id: string) => call<void>('unlink_workflow', { id }),
   deleteWorkflow: (id: string) => call<void>('delete_workflow', { id }),
   saveAgent: (id: string, draft: AgentDraft, create: boolean) => call<AgentType>('save_agent', { id, draft, create }),
   deleteAgent: (id: string) => call<void>('delete_agent', { id }),
+  /** Adds shared agent types from files or folders: Claude Code agents (.md), which they keep following, and Sprocket's (.yaml) */
+  importAgents: (paths: string[]) => call<ImportedAgents>('import_agents', { paths }),
+  /** Stops an agent type from following its Claude Code agent file */
+  unlinkAgent: (id: string) => call<AgentType>('unlink_agent', { id }),
   /** Moves an agent type defined in a workflow file to the shared ones */
   shareAgent: (workflow: string, id: string) => call<AgentType>('share_agent', { workflow, id }),
   /** A workflow's YAML file, in the default editor */

@@ -27,7 +27,7 @@ fn invalid(message: impl Into<String>) -> AppError {
 }
 
 fn write_file(path: &Path, text: &str) -> Result<()> {
-    let temp = path.with_extension(format!("yaml.{}.tmp", std::process::id()));
+    let temp = workflow::temp_beside(path);
     std::fs::write(&temp, text)?;
     std::fs::rename(&temp, path)?;
     Ok(())
@@ -160,6 +160,7 @@ fn to_file(draft: WorkflowDraft, version: u32, agents: std::collections::BTreeMa
             budget_usd: Some(l.budget_usd),
             minutes: Some(l.minutes),
         }),
+        source: None,
     }
 }
 
@@ -180,10 +181,100 @@ pub fn set_trigger_on(dirs: &Dirs, id: &str, index: usize, on: bool) -> Result<W
     put_workflow(dirs, id, file)
 }
 
-/// Writes the editor's draft as the workflow's next version: the file's, plus one.
+/// Writes the editor's draft as the workflow's next version: the file's, plus one. Of one that follows a file,
+/// only where the nodes are placed: the rest is changed in that file.
 pub fn save_workflow(dirs: &Dirs, id: &str, draft: WorkflowDraft) -> Result<Workflow> {
-    let current = read_workflow_file(&workflow_path(dirs, id)?)?;
+    let mut current = read_workflow_file(&workflow_path(dirs, id)?)?;
+    if current.source.is_some() {
+        current.layout = draft.layout;
+        for (t, d) in current.triggers.iter_mut().zip(&draft.triggers) {
+            t.off = d.off;
+        }
+        current.version = current.version.max(1) + 1;
+        return put_workflow(dirs, id, current);
+    }
     put_workflow(dirs, id, to_file(draft, current.version.max(1) + 1, current.agents))
+}
+
+/// Stops a workflow from following the file it was imported from: it keeps what it last read, and is edited in
+/// Sprocket from then on.
+/// One that doesn't load (its agent types aren't there yet) is unlinked all the same: it stays as broken as it was.
+pub fn unlink_workflow(dirs: &Dirs, id: &str) -> Result<()> {
+    let path = workflow_path(dirs, id)?;
+    let mut file = read_workflow_file(&path)?;
+    file.source = None;
+    write_file(&path, &yaml(&file)?)
+}
+
+/// What an import of workflows did: the ones it added (by id), and the files it didn't take or that need
+/// something, with why.
+#[derive(serde::Serialize, Default, Debug)]
+pub struct ImportedWorkflows {
+    pub workflows: Vec<String>,
+    pub problems: Vec<agent::Problem>,
+}
+
+/// The files `paths` stand for: a file itself, a folder the ones in it with one of `extensions` (not its subfolders).
+fn files_of(paths: &[PathBuf], extensions: &[&str]) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let mut inside: Vec<PathBuf> = std::fs::read_dir(path)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect();
+            inside.retain(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| extensions.contains(&x)));
+            inside.sort();
+            files.extend(inside);
+        } else {
+            files.push(path.clone());
+        }
+    }
+    Ok(files)
+}
+
+/// Adds workflows that follow workflow files (`*.yaml`, or a folder of them): each is named after its file, and
+/// what its file says is read again each time the workflows load. One whose name is taken is left out, never
+/// written over. A workflow whose agent types aren't there yet is added, and says what it misses until they are.
+pub fn import_workflows(dirs: &Dirs, paths: &[PathBuf]) -> Result<ImportedWorkflows> {
+    std::fs::create_dir_all(&dirs.workflows)?;
+    let mut out = ImportedWorkflows::default();
+    for path in files_of(paths, &["yaml", "yml"])? {
+        let file = path.display().to_string();
+        let id = agent::id_from(&path.file_stem().unwrap_or_default().to_string_lossy());
+        let source = std::path::absolute(&path).unwrap_or_else(|_| path.clone()).display().to_string();
+        let added = (|| -> Result<Option<String>> {
+            if !path.extension().is_some_and(|x| x == "yaml" || x == "yml") {
+                return Err(invalid("Not a workflow file (.yaml)"));
+            }
+            let target = workflow_path(dirs, &id)?;
+            if target.exists() {
+                let now = read_workflow_file(&target).ok().and_then(|f| f.source);
+                if now.as_deref() == Some(source.as_str()) {
+                    return Ok(None);
+                }
+                return Err(AppError::new("conflict", format!("A workflow called `{id}` exists already: left as it is")));
+            }
+            let text = std::fs::read_to_string(&path)?;
+            let mut wf: FileWorkflow = serde_yaml::from_str(&text).map_err(|e| invalid(format!("Not a workflow: {e}")))?;
+            wf.source = Some(source.clone());
+            // Nothing starts by itself until someone turns it on here
+            for t in &mut wf.triggers {
+                t.off = true;
+            }
+            let text = yaml(&wf)?;
+            write_file(&target, &text)?;
+            Ok(Some(text))
+        })();
+        match added {
+            Ok(Some(text)) => {
+                if let Err(message) = workflow::parse(&id, &file, &text, &shared(dirs)?) {
+                    out.problems.push(agent::Problem { file: file.clone(), message: format!("Added, but it can't run yet: {message}") });
+                }
+                out.workflows.push(id);
+            }
+            Ok(None) => {}
+            Err(e) => out.problems.push(agent::Problem { file, message: e.message }),
+        }
+    }
+    Ok(out)
 }
 
 /// A new workflow with one step: the first shared agent type's, or an approval when there is none.
@@ -209,6 +300,7 @@ pub fn create_workflow(dirs: &Dirs, name: &str) -> Result<Workflow> {
         triggers: Vec::new(),
         agents: Default::default(),
         steps: vec![step],
+        source: None,
     };
     put_workflow(dirs, &id, file)
 }
@@ -277,6 +369,7 @@ fn draft_file(draft: AgentDraft) -> FileAgent {
         colleagues: draft.colleagues,
         allow_bash: clean(draft.allow_bash),
         limits: draft.limits,
+        source: None,
     }
 }
 
@@ -288,7 +381,78 @@ pub fn save_agent(dirs: &Dirs, id: &str, draft: AgentDraft, create: bool) -> Res
     if !create && !agent_path(dirs, id)?.exists() {
         return Err(AppError::new("notFound", "No such agent type"));
     }
-    put_agent(dirs, id, &draft_file(draft))
+    let mut file = draft_file(draft);
+    if !create {
+        // One that follows a Claude Code agent file keeps following it, and what it reads from there stays
+        let current = shared(dirs)?.remove(id).ok_or_else(|| AppError::new("notFound", "No such agent type"))?;
+        if let Some(source) = current.source {
+            let read = std::fs::read_to_string(&source).map_err(|e| e.to_string()).and_then(|t| agent::ClaudeAgent::read(&t));
+            match read {
+                Ok(md) => md.apply_to(&mut file),
+                Err(_) => {
+                    file.description = current.description;
+                    file.tools = current.tools;
+                    file.instructions = current.instructions;
+                }
+            }
+            file.source = Some(source);
+        }
+    }
+    put_agent(dirs, id, &file)
+}
+
+/// Stops a shared agent type from following its Claude Code agent file: it keeps what it last read, and is edited
+/// in Sprocket from then on.
+pub fn unlink_agent(dirs: &Dirs, id: &str) -> Result<AgentType> {
+    let current = shared(dirs)?.remove(id).ok_or_else(|| AppError::new("notFound", "No such agent type"))?;
+    put_agent(dirs, id, &FileAgent { source: None, ..current.to_file() })
+}
+
+/// What an import did: the agent types it added, and the files it didn't take, with why.
+#[derive(serde::Serialize, Default, Debug)]
+pub struct ImportedAgents {
+    pub agents: Vec<AgentType>,
+    pub problems: Vec<agent::Problem>,
+}
+
+/// Adds shared agent types from files: Claude Code agents (`*.md` with front matter) and Sprocket's own
+/// (`*.yaml`). A folder stands for the files in it (not its subfolders). One that has the name of an agent type
+/// already there is left out, never written over; a file that can't be read doesn't stop the others.
+pub fn import_agents(dirs: &Dirs, paths: &[PathBuf]) -> Result<ImportedAgents> {
+    let mut out = ImportedAgents::default();
+    for path in files_of(paths, &["md", "yaml", "yml"])? {
+        let file = path.display().to_string();
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let converted = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| {
+            match path.extension().and_then(|x| x.to_str()) {
+                Some("md") => {
+                    let source = std::path::absolute(&path).unwrap_or_else(|_| path.clone()).display().to_string();
+                    agent::from_claude_md(&stem, &text, Some(source))
+                }
+                Some("yaml" | "yml") => {
+                    let id = agent::id_from(&stem);
+                    agent::parse(&id, &text).map(|a| (id, a.to_file()))
+                }
+                _ => Err("Not an agent file: a Claude Code agent (.md) or a Sprocket agent type (.yaml)".into()),
+            }
+        });
+        let added = converted.map_err(|e| invalid(e)).and_then(|(id, a)| {
+            // Imported from this file already, and following it: nothing to do
+            if a.source.is_some() && shared(dirs)?.get(&id).is_some_and(|now| now.source == a.source) {
+                return Ok(None);
+            }
+            if agent_path(dirs, &id)?.exists() {
+                return Err(AppError::new("conflict", format!("An agent type called `{id}` exists already: left as it is")));
+            }
+            put_agent(dirs, &id, &a).map(Some)
+        });
+        match added {
+            Ok(Some(a)) => out.agents.push(a),
+            Ok(None) => {}
+            Err(e) => out.problems.push(agent::Problem { file, message: e.message }),
+        }
+    }
+    Ok(out)
 }
 
 /// The workflows whose steps use the shared agent type `id` (and don't define their own).
@@ -314,6 +478,9 @@ pub fn delete_agent(dirs: &Dirs, id: &str) -> Result<()> {
 /// exists already, it must do the same thing (the description aside); the workflow then uses it.
 pub fn share_agent(dirs: &Dirs, workflow_id: &str, id: &str) -> Result<AgentType> {
     let mut file = read_workflow_file(&workflow_path(dirs, workflow_id)?)?;
+    if let Some(source) = &file.source {
+        return Err(AppError::new("conflict", format!("The workflow follows {source}: move the agent type out of that file, or unlink the workflow first")));
+    }
     let own = file.agents.remove(id).ok_or_else(|| AppError::new("notFound", "The workflow doesn't define that agent type"))?;
     let existing = shared(dirs)?.get(id).cloned();
     let result = match existing {
@@ -350,6 +517,131 @@ mod tests {
             "id": id, "kind": kind, "agent": agent, "instructions": "  ", "input": input, "onReject": on_reject,
         });
         serde_json::from_value(yaml).unwrap()
+    }
+
+    #[test]
+    fn imports_agent_files_and_folders() {
+        let (d, dirs) = dirs();
+        let from = d.path().join("claude-agents");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("reviewer.md"), "---\nname: reviewer\nmodel: haiku\ntools: Read\n---\nReview.\n").unwrap();
+        std::fs::write(from.join("notes.txt"), "not an agent").unwrap();
+        std::fs::write(from.join("README.md"), "# Agents\n").unwrap();
+        std::fs::write(from.join("planner.md"), "---\nname: planner\n---\nPlan.\n").unwrap();
+        let one = d.path().join("Mine.yaml");
+        std::fs::write(&one, "model: m\nask: never\n").unwrap();
+
+        let done = import_agents(&dirs, &[from.clone(), one]).unwrap();
+        let ids: Vec<_> = done.agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["reviewer", "mine"]);
+        // README.md has no front matter; planner exists already (the test examples) and is kept as it was
+        assert_eq!(done.problems.len(), 2, "{:?}", done.problems);
+        assert!(done.problems.iter().any(|p| p.file.ends_with("planner.md") && p.message.contains("exists already")));
+        let reviewer = shared(&dirs).unwrap().remove("reviewer").unwrap();
+        assert_eq!((reviewer.model.as_str(), reviewer.instructions.as_deref()), ("claude-haiku-5-5", Some("Review.")));
+        assert_ne!(shared(&dirs).unwrap()["planner"].instructions.as_deref(), Some("Plan."));
+        // The folder again (to pick up new files): the ones it follows already are no problem
+        std::fs::write(from.join("later.md"), "---\nname: later\n---\nLater.\n").unwrap();
+        let again = import_agents(&dirs, &[from]).unwrap();
+        assert_eq!(again.agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["later"]);
+        assert_eq!(again.problems.len(), 2, "{:?}", again.problems);
+    }
+
+    #[test]
+    fn an_imported_agent_follows_its_file_until_unlinked() {
+        let (d, dirs) = dirs();
+        let md = d.path().join("helper.md");
+        std::fs::write(&md, "---\nname: helper\ntools: Read\n---\nFirst.\n").unwrap();
+        import_agents(&dirs, std::slice::from_ref(&md)).unwrap();
+        let first = shared(&dirs).unwrap().remove("helper").unwrap();
+        assert!(first.source.as_deref().is_some_and(|s| s.ends_with("helper.md")));
+
+        // Edited in Sprocket: what only Sprocket has sticks, what the file says wins
+        let mut edit: AgentDraft = serde_json::from_value(serde_json::to_value(&first).unwrap()).unwrap();
+        edit.ask = AskPolicy::Never;
+        edit.instructions = Some("Changed here".into());
+        let saved = save_agent(&dirs, "helper", edit, false).unwrap();
+        assert_eq!((saved.ask, saved.instructions.as_deref(), saved.source.is_some()), (AskPolicy::Never, Some("First."), true));
+
+        // The file changes: the agent type follows, and keeps its own settings
+        std::fs::write(&md, "---\nname: helper\nmodel: opus\ntools: Read, Grep\n---\nSecond.\n").unwrap();
+        let now = shared(&dirs).unwrap().remove("helper").unwrap();
+        assert_eq!((now.instructions.as_deref(), now.model.as_str(), now.tools.len(), now.ask), (Some("Second."), "claude-opus-5-5", 2, AskPolicy::Never));
+        assert!(std::fs::read_to_string(dirs.agents.join("helper.yaml")).unwrap().contains("Second."));
+
+        // Gone: kept as last read, with why
+        std::fs::remove_file(&md).unwrap();
+        let list = agent::load_all(&dirs.agents).unwrap();
+        assert!(list.agents.iter().any(|a| a.agent.id == "helper"));
+        assert!(list.problems.iter().any(|p| p.file.ends_with("helper.yaml") && p.message.contains("can't be read")));
+
+        // Unlinked: no longer follows it
+        let unlinked = unlink_agent(&dirs, "helper").unwrap();
+        assert!(unlinked.source.is_none() && unlinked.instructions.as_deref() == Some("Second."));
+        assert!(agent::load_all(&dirs.agents).unwrap().problems.is_empty());
+    }
+
+    #[test]
+    fn an_imported_workflow_follows_its_file_until_unlinked() {
+        let (d, dirs) = dirs();
+        let from = d.path().join("team-workflows");
+        std::fs::create_dir_all(&from).unwrap();
+        let src = from.join("Nightly.yaml");
+        let first = "name: Nightly\nsteps:\n- id: go\n  agent: planner\ntriggers:\n- schedule: 0 9 * * *\n  folder: C:\\repo\n";
+        std::fs::write(&src, first).unwrap();
+        std::fs::write(from.join("later.yaml"), "name: Later\nsteps:\n- id: go\n  agent: not-yet\n").unwrap();
+        std::fs::write(from.join("fix-a-bug.yaml"), first).unwrap();
+
+        let done = import_workflows(&dirs, std::slice::from_ref(&from)).unwrap();
+        assert_eq!(done.workflows, ["nightly", "later"]);
+        // fix-a-bug is taken; later is added but misses its agent type
+        assert_eq!(done.problems.len(), 2, "{:?}", done.problems);
+        assert!(done.problems.iter().any(|p| p.file.ends_with("later.yaml") && p.message.starts_with("Added, but")));
+        let get = |id: &str| workflow::load_all(&dirs.workflows).unwrap().workflows.into_iter().find(|w| w.id == id).unwrap();
+        assert!(get("nightly").source.as_deref().is_some_and(|s| s.ends_with("Nightly.yaml")));
+
+        // Sprocket's own: where nodes are placed, and a trigger turned off
+        let mut draft: WorkflowDraft = serde_json::from_value(serde_json::to_value(get("nightly")).unwrap()).unwrap();
+        draft.layout.insert("go".into(), serde_json::from_value(serde_json::json!({ "x": 40, "y": 80 })).unwrap());
+        draft.description = "Ignored: the file has it".into();
+        let saved = save_workflow(&dirs, "nightly", draft).unwrap();
+        assert_eq!((saved.layout.len(), saved.description.as_str()), (1, ""));
+        assert!(get("nightly").triggers[0].off, "imported off");
+        set_trigger_on(&dirs, "nightly", 0, true).unwrap();
+
+        // The file changes: the workflow follows, and keeps both
+        std::fs::write(&src, first.replace("name: Nightly", "name: Nightly build\ndescription: Builds")).unwrap();
+        let now = get("nightly");
+        assert_eq!((now.name.as_str(), now.description.as_str(), now.layout.len(), now.triggers[0].off), ("Nightly build", "Builds", 1, false));
+        let version = now.version;
+        assert_eq!(get("nightly").version, version, "nothing new: not written again");
+        // Turned off in the file: off here too
+        std::fs::write(&src, first.replace("name: Nightly", "name: Nightly build\ndescription: Builds") + "  off: true\n").unwrap();
+        assert!(get("nightly").triggers[0].off);
+        // An edit half done (a step with no agent type): the working copy stays
+        std::fs::write(&src, "name: Half\nsteps:\n- id: go\n  agent: nobody\n").unwrap();
+        let list = workflow::load_all(&dirs.workflows).unwrap();
+        assert!(list.workflows.iter().any(|w| w.id == "nightly" && w.name == "Nightly build"));
+        assert!(list.problems.iter().any(|p| p.message.contains("doesn't work")));
+
+        // A link it can't follow: kept as last read, with why; again: no problem for the ones it follows
+        std::fs::write(&src, "not: [a workflow").unwrap();
+        let list = workflow::load_all(&dirs.workflows).unwrap();
+        assert!(list.workflows.iter().any(|w| w.id == "nightly" && w.name == "Nightly build"));
+        assert!(list.problems.iter().any(|p| p.file.ends_with("nightly.yaml") && p.message.contains("isn't a workflow")));
+        assert_eq!(import_workflows(&dirs, &[src.clone()]).unwrap().problems.len(), 0);
+
+        unlink_workflow(&dirs, "nightly").unwrap();
+        assert!(get("nightly").source.is_none());
+        // One that doesn't load is listed as broken, and can be unlinked and deleted
+        let list = workflow::load_all(&dirs.workflows).unwrap();
+        let later = list.broken.iter().find(|b| b.id == "later").unwrap();
+        assert_eq!((later.name.as_deref(), later.source.is_some()), (Some("Later"), true));
+        unlink_workflow(&dirs, "later").unwrap();
+        assert!(workflow::load_all(&dirs.workflows).unwrap().broken.iter().any(|b| b.id == "later" && b.source.is_none()));
+        delete_workflow(&dirs, "later").unwrap();
+        assert!(!workflow::load_all(&dirs.workflows).unwrap().broken.iter().any(|b| b.id == "later"));
+        assert!(!workflow::load_all(&dirs.workflows).unwrap().problems.iter().any(|p| p.file.ends_with("nightly.yaml")));
     }
 
     #[test]
@@ -501,7 +793,7 @@ mod tests {
     fn moves_a_workflows_own_agent_to_the_shared_ones() {
         let (_d, dirs) = dirs();
         // The shared planner example without its description, as the workflow's own agent type
-        let planner: String = include_str!("../../agents/planner.yaml")
+        let planner: String = include_str!("../fixtures/agents/planner.yaml")
             .lines()
             .filter(|l| !l.starts_with("description:"))
             .map(|l| format!("    {l}\n"))

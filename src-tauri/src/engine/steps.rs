@@ -414,7 +414,23 @@ pub fn agent_spec(run: &RunRow, agent_id: &str) -> Result<AgentSpec> {
         folder_only: false,
         // Nor do its `.claude/` settings, hooks and CLAUDE.md load
         user_settings_only: on_pr,
+        // The step's own (`give_skills`)
+        skills: Vec::new(),
+        commands: Vec::new(),
     })
+}
+
+/// What an agent step sets over its agent type: its skills and commands, read from their sources now (one that isn't
+/// there says why), and its model.
+pub fn give_skills(agent: &mut AgentSpec, step: &Step, out: &Out) -> std::result::Result<(), String> {
+    use crate::skill::{for_step, Kind};
+    agent.skills = for_step(Kind::Skill, &Kind::Skill.dir_next_to(&out.workflows_dir), &step.skills)?;
+    agent.commands = for_step(Kind::Command, &Kind::Command.dir_next_to(&out.workflows_dir), &step.commands)?;
+    // The step's own model, over its agent type's
+    if let Some(model) = &step.model {
+        agent.model = crate::agent::model_of(Some(model));
+    }
+    Ok(())
 }
 
 /// The last line of a comment an action posts: Tracket finds it to show the comment came from Sprocket.
@@ -430,6 +446,16 @@ fn compose_prompt(conn: &Connection, run: &RunRow, step: &Step, scope: &str, fee
         run.wf.name,
         label(&step.id, scope),
     );
+    let named = |ids: &[String]| ids.iter().map(|s| format!("`sprocket-skills:{s}`")).collect::<Vec<_>>().join(", ");
+    if !step.skills.is_empty() {
+        prompt.push_str(&format!("\nThis step gives you these skills: {}. Load each with the Skill tool and follow it where it applies.\n", named(&step.skills)));
+    }
+    if !step.commands.is_empty() {
+        prompt.push_str(&format!(
+            "\nThis step gives you these commands: {}. Run each with the Skill tool, with its arguments, where your step calls for it.\n",
+            named(&step.commands)
+        ));
+    }
     // Only an agent given MCP servers can reach Jira
     let has_mcp = run.wf.agents.iter().any(|a| Some(a.id.as_str()) == step.agent.as_deref() && !a.mcp.is_empty());
     if let Some(action) = &step.action {
@@ -555,6 +581,9 @@ fn start_step(conn: &Connection, run: &RunRow, step: &Step, scope: &str, feedbac
     }
     let mut agent = agent_spec(run, step.agent.as_deref().unwrap_or_default())?;
     agent.findings = step.findings;
+    if let Err(why) = give_skills(&mut agent, step, out) {
+        return fail_job(conn, &run.id, &job_id, &why);
+    }
     if let Some(left) = budget_left(conn, &run.id, out)? {
         if left <= 0.0 {
             let budget = out.run_budget.unwrap_or_default();
@@ -1425,7 +1454,8 @@ pub fn on_host_message(conn: &Connection, message: HostMessage, out: &mut Out) -
             // Allowed always by someone, for this step of this workflow: answered without asking again
             // Never on a pull request: there nothing but reading runs without asking, whatever a rule says
             let (workflow_id, pr_key) = conn.query_row("SELECT workflow_id, pr_key FROM runs WHERE id = ?1", [&j.run_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
-            if pr_key.is_none() && super::approvals::allows(conn, &workflow_id, j.step_id.trim_end_matches("~you"), &tool_name, &input)? {
+            // A question to a person is never answered by a rule
+            if tool_name != "AskUserQuestion" && pr_key.is_none() && super::approvals::allows(conn, &workflow_id, j.step_id.trim_end_matches("~you"), &tool_name, &input)? {
                 out.messages.push(CoreMessage::ToolAnswer { ask_id, behavior: crate::host::protocol::Behavior::Allow, message: None });
                 activity(conn, &j.run_id, Some(&job_id), "tool.auto", &tool_name)?;
                 return Ok(());

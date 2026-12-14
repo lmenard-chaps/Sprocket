@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::workflow::AskPolicy;
 
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 12;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +34,20 @@ pub struct AgentSpec {
     pub findings: bool,
     /// Reads only inside its folder, and no MCP server is even started (a question)
     pub folder_only: bool,
+    /// Skills its step was given: the host copies their folders into a plugin for the session
+    pub skills: Vec<SkillRef>,
+    /// Commands its step was given (`.claude/commands` files): copied into the same plugin, called like skills
+    pub commands: Vec<SkillRef>,
+}
+
+/// A skill (its folder) or a command (its file) a step was given, copied for the session into the plugin
+/// `sprocket-skills`, where the agent calls it with the Skill tool as `sprocket-skills:<name>`.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillRef {
+    pub name: String,
+    pub path: String,
+    pub description: Option<String>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -189,7 +203,7 @@ mod tests {
             serde_json::to_string(&answer).unwrap(),
             r#"{"type":"tool.answer","askId":"a","behavior":"deny","message":null}"#
         );
-        let spec = AgentSpec { model: "m".into(), ask: AskPolicy::BeforeWrites, tools: vec![], mcp: vec![], instructions: None, board: BoardAccess::Post, colleagues: vec![], limits: None, read_only: false, team: None, allow_bash: vec![], user_settings_only: false, findings: false, folder_only: false };
+        let spec = AgentSpec { model: "m".into(), ask: AskPolicy::BeforeWrites, tools: vec![], mcp: vec![], instructions: None, board: BoardAccess::Post, colleagues: vec![], limits: None, read_only: false, team: None, allow_bash: vec![], user_settings_only: false, findings: false, folder_only: false, skills: vec![], commands: vec![] };
         let start = CoreMessage::JobStart { job_id: "j".into(), cwd: "c".into(), prompt: "p".into(), agent: spec, output_schema: None };
         assert!(serde_json::to_string(&start).unwrap().contains(r#""ask":"before-writes""#));
     }

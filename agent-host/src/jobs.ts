@@ -1,5 +1,6 @@
 // One Agent SDK session per job. The policy of the job's agent type decides which tool calls are
 // sent to the core as tool asks.
+import { ASK_USER, withAnswers } from './ask-user.ts'
 import { randomUUID } from 'node:crypto'
 import { query, type CanUseTool, type HookCallback, type Options, type PermissionResult, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { allowedBashCall } from './bash.ts'
@@ -8,10 +9,12 @@ import { outsideFolder } from './paths.ts'
 import { fromFolder, readsOnlyCall, runsGh } from './reads.ts'
 import { afterClassifier, autoGate, autoModeSettings, loadPolicy, REFUSED } from './policy.ts'
 import { BOARD_SERVER, boardServer, BoardRequests, isBoardTool, needsServer } from './board.ts'
+import { makeSkillPlugin, removeSkillPlugin, SKILLS_PLUGIN } from './skills.ts'
 import type { AgentSpec, CoreMessage, HostMessage, JsonSchema } from './protocol.ts'
 
 /** Tools that only read: "before-writes" lets them through without asking. */
-const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebSearch', 'WebFetch', 'ToolSearch', 'TodoWrite'])
+// Skill only loads a skill's instructions: what the agent then does is asked about as usual
+const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebSearch', 'WebFetch', 'ToolSearch', 'TodoWrite', 'Skill'])
 /** How the agent hands over a JSON output: never worth asking about */
 const STRUCTURED_OUTPUT = 'StructuredOutput'
 /** MCP tools whose name says they only read: `mcp__Atlassian2__getJiraIssue`, `…__searchConfluence` */
@@ -97,6 +100,8 @@ export class Jobs {
   private readonly running = new Map<string, AbortController>()
   private readonly inboxes = new Map<string, Inbox>()
   private readonly asks = new Map<string, (result: PermissionResult) => void>()
+  /** The asks that are a question to a person (AskUserQuestion), with the call's input: the answer goes into it */
+  private readonly questions = new Map<string, unknown>()
   /** Tool asks waiting for a person, by job: a team member's time limit doesn't run meanwhile */
   private readonly asking = new Map<string, number>()
   private readonly board: BoardRequests
@@ -126,6 +131,16 @@ export class Jobs {
       case 'tool.answer': {
         const resolve = this.asks.get(message.askId)
         this.asks.delete(message.askId)
+        if (this.questions.has(message.askId)) {
+          const question = this.questions.get(message.askId)
+          this.questions.delete(message.askId)
+          const answered = message.behavior === 'allow' ? withAnswers(question, message.message) : null
+          return resolve?.(
+            answered
+              ? { behavior: 'allow', updatedInput: answered }
+              : { behavior: 'deny', message: message.behavior === 'allow' ? 'Nobody answered: decide yourself, and say what you assumed' : `The person did not answer${message.message ? `: ${message.message}` : ''}. Decide yourself, and say what you assumed` },
+          )
+        }
         return resolve?.(
           message.behavior === 'allow'
             ? { behavior: 'allow' }
@@ -157,8 +172,10 @@ export class Jobs {
     const done = () => this.asking.set(jobId, Math.max(0, (this.asking.get(jobId) ?? 1) - 1))
     return new Promise<PermissionResult>((resolve) => {
       this.asks.set(askId, resolve)
+      if (toolName === ASK_USER) this.questions.set(askId, input)
       signal.addEventListener('abort', () => {
         this.asks.delete(askId)
+        this.questions.delete(askId)
         resolve({ behavior: 'deny', message: 'The job was stopped' })
       })
       this.send({ type: 'tool.ask', askId, jobId, toolName, input })
@@ -173,6 +190,7 @@ export class Jobs {
     schema: JsonSchema | null,
     resume?: string,
     fork = false,
+    skillPlugin: string | null = null,
   ): Options {
     // A member that isn't the team's writer: only what reads, beside Sprocket's own tools and MCP servers
     // A shell command the agent type lets through (`allowBash`): it only reads, so it is never asked about
@@ -210,6 +228,9 @@ export class Jobs {
       const run = pinned ?? input
       const away = leaves(toolName, input)
       if (away) return { behavior: 'deny', message: away }
+      // A question to a person is always put to a person, whatever the agent type's policy: let through, it would
+      // come back unanswered
+      if (toolName === ASK_USER) return this.askCore(jobId, toolName, input, signal)
       if (refused(toolName, input, at)) return { behavior: 'deny', message: 'In this team, another member changes files: tell it on the board' }
       if (agent.ask === 'never' || toolName === STRUCTURED_OUTPUT || isBoardTool(toolName) || allowedCommand(toolName, input)) {
         return { behavior: 'allow', updatedInput: run }
@@ -304,7 +325,12 @@ export class Jobs {
         : { permissionMode: 'default' as const }),
       model: agent.model,
       canUseTool,
-      ...(agent.tools.length ? { tools: agent.tools } : {}),
+      // A step's skills come as a plugin of the session's own; a short tool list must have Skill to load them
+      ...(agent.tools.length ? { tools: (agent.skills?.length || agent.commands?.length) && !agent.tools.includes('Skill') ? [...agent.tools, 'Skill'] : agent.tools } : {}),
+      ...(skillPlugin ? { plugins: [{ type: 'local' as const, path: skillPlugin, skipMcpDiscovery: true }] } : {}),
+      // A step that lists its skills and commands gets those and no other: the user's own (`~/.claude/skills`) would
+      // cost context, and one of the same name would be picked by its short name instead of the step's
+      ...(skillPlugin ? { skills: [...(agent.skills ?? []), ...(agent.commands ?? [])].map((s) => `${SKILLS_PLUGIN}:${s.name}`) } : {}),
       // The board and ask_agent are our own MCP server, in this process
       ...(needsServer(agent) ? { mcpServers: { [BOARD_SERVER]: boardServer(jobId, agent, this.board) } } : {}),
       // No MCP server listed: the user's aren't even loaded, which also saves their context
@@ -353,8 +379,10 @@ export class Jobs {
             }
           }, 5000)
         : undefined
+    let skillPlugin: string | null = null
     try {
-      for await (const message of query({ prompt: inbox, options: this.options(jobId, cwd, agent, abortController, schema, resume, fork) })) {
+      skillPlugin = makeSkillPlugin(agent.skills ?? [], agent.commands ?? [])
+      for await (const message of query({ prompt: inbox, options: this.options(jobId, cwd, agent, abortController, schema, resume, fork, skillPlugin) })) {
         if (!started && message.type === 'system' && message.subtype === 'init') {
           started = true
           this.send({ type: 'job.started', jobId, sdkSessionId: message.session_id })
@@ -389,6 +417,7 @@ export class Jobs {
       // The SDK can throw after a result it already gave (a limit reached): that job has ended once already
       if (!ended) this.endWithoutResult(jobId, abortController, timedOut, String(error))
     } finally {
+      removeSkillPlugin(skillPlugin)
       if (clock) clearInterval(clock)
       inbox.close()
       this.inboxes.delete(jobId)

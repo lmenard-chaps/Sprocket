@@ -2,7 +2,14 @@
 // host → core on stdout. Nothing else may be written to stdout; logs go to stderr.
 // The Rust side mirrors these in src-tauri/src/host/protocol.rs. Bump PROTOCOL when either changes.
 
-export const PROTOCOL = 11
+export const PROTOCOL = 12
+
+/** A skill (its folder) or a command (its file) a step was given, loaded as `sprocket-skills:<name>` */
+export interface SkillRef {
+  name: string
+  path: string
+  description: string | null
+}
 
 export type AskPolicy = 'never' | 'before-writes' | 'every-action'
 
@@ -38,6 +45,10 @@ export interface AgentSpec {
   findings: boolean
   /** Reads only inside its folder, and no MCP server is even started (a question); see paths.ts */
   folderOnly: boolean
+  /** Skills its step was given: copied into a plugin of the session's own (skills.ts) */
+  skills: SkillRef[]
+  /** Commands its step was given (`.claude/commands` files): copied into the same plugin, called like skills */
+  commands: SkillRef[]
 }
 
 /** One problem a reviewing agent reports; the core checks it (src-tauri/src/engine/findings.rs) */
