@@ -156,7 +156,10 @@ fn on_a_pull_request_an_agent_set_to_never_asks_before_writes() {
     std::fs::write(dir.join("review-pr.yaml"), REVIEW_PR.replace("ask: before-writes", "ask: never")).unwrap();
     start(&w, "review-pr", None, Some(pr())).unwrap();
     let (job, _) = w.last_start();
-    assert_eq!(w.spec_of(&job).ask, crate::agent::AskPolicy::BeforeWrites);
+    let spec = w.spec_of(&job);
+    assert_eq!(spec.ask, crate::agent::AskPolicy::BeforeWrites);
+    // ...but its edits to files of the checkout go through
+    assert!(spec.edits_in_folder);
 }
 
 #[test]

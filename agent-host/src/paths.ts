@@ -18,6 +18,23 @@ function outside(cwd: string, path: string): boolean {
   return rel === '..' || rel.startsWith('..\\') || rel.startsWith('../') || isAbsolute(rel)
 }
 
+/** The tools that write a file, and the field that names it */
+const WRITE_FIELDS: Record<string, string> = { Edit: 'file_path', MultiEdit: 'file_path', Write: 'file_path', NotebookEdit: 'notebook_path' }
+
+/**
+ * Whether a call is a file edit inside `cwd`, so an agent type that never asks may make it on a pull request. Not
+ * the folders where the checkout's own code would run on its own: `.git` (hooks) and `.claude` (settings, hooks).
+ */
+export function editsInFolder(toolName: string, input: unknown, cwd: string): boolean {
+  const field = WRITE_FIELDS[toolName]
+  if (!field || typeof input !== 'object' || input === null) return false
+  const value = (input as Record<string, unknown>)[field]
+  if (typeof value !== 'string' || value === '' || value.startsWith('~') || outside(cwd, value)) return false
+  const from = resolve(cwd)
+  const parts = relative(from, resolve(from, value)).split(/[\\/]/)
+  return !parts.some((p) => p.toLowerCase() === '.git' || p.toLowerCase() === '.claude')
+}
+
 /** Why a reading tool call is refused for leaving `cwd`, or null when it stays inside (or isn't a reading tool) */
 export function outsideFolder(toolName: string, input: unknown, cwd: string): string | null {
   const fields = PATH_FIELDS[toolName]

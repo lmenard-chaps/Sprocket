@@ -131,6 +131,7 @@ fn spec(agent: &crate::agent::AgentType) -> AgentSpec {
         user_settings_only: true,
         findings: false,
         folder_only: true,
+        edits_in_folder: false,
         skills: Vec::new(),
         commands: Vec::new(),
     }

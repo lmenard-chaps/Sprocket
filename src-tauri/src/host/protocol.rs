@@ -34,6 +34,8 @@ pub struct AgentSpec {
     pub findings: bool,
     /// Reads only inside its folder, and no MCP server is even started (a question)
     pub folder_only: bool,
+    /// On a pull request, its agent type never asks: edits to files of its folder go through, the rest is asked as before
+    pub edits_in_folder: bool,
     /// Skills its step was given: the host copies their folders into a plugin for the session
     pub skills: Vec<SkillRef>,
     /// Commands its step was given (`.claude/commands` files): copied into the same plugin, called like skills
@@ -203,7 +205,7 @@ mod tests {
             serde_json::to_string(&answer).unwrap(),
             r#"{"type":"tool.answer","askId":"a","behavior":"deny","message":null}"#
         );
-        let spec = AgentSpec { model: "m".into(), ask: AskPolicy::BeforeWrites, tools: vec![], mcp: vec![], instructions: None, board: BoardAccess::Post, colleagues: vec![], limits: None, read_only: false, team: None, allow_bash: vec![], user_settings_only: false, findings: false, folder_only: false, skills: vec![], commands: vec![] };
+        let spec = AgentSpec { model: "m".into(), ask: AskPolicy::BeforeWrites, tools: vec![], mcp: vec![], instructions: None, board: BoardAccess::Post, colleagues: vec![], limits: None, read_only: false, team: None, allow_bash: vec![], user_settings_only: false, findings: false, folder_only: false, edits_in_folder: false, skills: vec![], commands: vec![] };
         let start = CoreMessage::JobStart { job_id: "j".into(), cwd: "c".into(), prompt: "p".into(), agent: spec, output_schema: None };
         assert!(serde_json::to_string(&start).unwrap().contains(r#""ask":"before-writes""#));
     }

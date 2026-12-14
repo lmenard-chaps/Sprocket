@@ -45,6 +45,8 @@ export interface AgentSpec {
   findings: boolean
   /** Reads only inside its folder, and no MCP server is even started (a question); see paths.ts */
   folderOnly: boolean
+  /** On a pull request, its agent type never asks: edits to files of its folder go through, the rest is asked as before */
+  editsInFolder: boolean
   /** Skills its step was given: copied into a plugin of the session's own (skills.ts) */
   skills: SkillRef[]
   /** Commands its step was given (`.claude/commands` files): copied into the same plugin, called like skills */

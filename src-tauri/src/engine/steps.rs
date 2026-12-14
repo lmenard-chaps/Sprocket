@@ -393,7 +393,7 @@ pub fn agent_spec(run: &RunRow, agent_id: &str) -> Result<AgentSpec> {
     } else {
         Vec::new()
     };
-    // A pull request's checkout is someone else's code: nothing there runs unasked, whatever the agent type says
+    // A pull request's checkout is someone else's code: nothing there runs unasked, whatever the agent type says. Only an agent type that never asks edits its files (not .git or .claude) without asking
     let on_pr = run.pr_key.is_some();
     let ask = if on_pr && a.ask == crate::agent::AskPolicy::Never { crate::agent::AskPolicy::BeforeWrites } else { a.ask };
     Ok(AgentSpec {
@@ -412,6 +412,7 @@ pub fn agent_spec(run: &RunRow, agent_id: &str) -> Result<AgentSpec> {
         // Set by the step that starts it (`findings: true`)
         findings: false,
         folder_only: false,
+        edits_in_folder: on_pr && a.ask == crate::agent::AskPolicy::Never,
         // Nor do its `.claude/` settings, hooks and CLAUDE.md load
         user_settings_only: on_pr,
         // The step's own (`give_skills`)

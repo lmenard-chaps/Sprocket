@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { query, type CanUseTool, type HookCallback, type Options, type PermissionResult, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { allowedBashCall } from './bash.ts'
 import { noHooksFolder, withoutGitHooks } from './git-env.ts'
-import { outsideFolder } from './paths.ts'
+import { editsInFolder, outsideFolder } from './paths.ts'
 import { fromFolder, readsOnlyCall, runsGh } from './reads.ts'
 import { afterClassifier, autoGate, autoModeSettings, loadPolicy, REFUSED } from './policy.ts'
 import { BOARD_SERVER, boardServer, BoardRequests, isBoardTool, needsServer } from './board.ts'
@@ -232,7 +232,7 @@ export class Jobs {
       // come back unanswered
       if (toolName === ASK_USER) return this.askCore(jobId, toolName, input, signal)
       if (refused(toolName, input, at)) return { behavior: 'deny', message: 'In this team, another member changes files: tell it on the board' }
-      if (agent.ask === 'never' || toolName === STRUCTURED_OUTPUT || isBoardTool(toolName) || allowedCommand(toolName, input)) {
+      if (agent.ask === 'never' || toolName === STRUCTURED_OUTPUT || isBoardTool(toolName) || allowedCommand(toolName, input) || (agent.editsInFolder && editsInFolder(toolName, input, cwd))) {
         return { behavior: 'allow', updatedInput: run }
       }
       if (agent.ask === 'before-writes' && reads(toolName, input, at)) return { behavior: 'allow', updatedInput: run }
@@ -254,7 +254,7 @@ export class Jobs {
       if (away) {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: away } }
       }
-      const ours = toolName === STRUCTURED_OUTPUT || isBoardTool(toolName) || allowedCommand(toolName, toolInput)
+      const ours = toolName === STRUCTURED_OUTPUT || isBoardTool(toolName) || allowedCommand(toolName, toolInput) || (agent.editsInFolder && editsInFolder(toolName, toolInput, cwd))
       const sure = reads(toolName, toolInput)
       // In auto mode (a job on someone else's code), who decides: see policy.ts. Claude Code says which mode it is
       // in, so a job it couldn't start in auto mode is decided as before
